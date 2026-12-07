@@ -260,3 +260,54 @@ func TestRedactMultiAtOriginEndpointPathAndSecretLogpushPrefix(t *testing.T) {
 		t.Fatalf("SanitizeLogpushDestination(secret prefix) = %+v", lp)
 	}
 }
+
+func TestClassifyDNSTargetMXAndSRV(t *testing.T) {
+	t.Parallel()
+
+	key := testKey(t)
+
+	preserved := []struct {
+		recordType string
+		content    string
+		wantNorm   string
+	}{
+		{"MX", "10 mail.example.com.", "mail.example.com"},
+		{"MX", "mail.example.com", "mail.example.com"},
+		{"SRV", "0 5 5060 sip.example.com.", "sip.example.com"},
+		{"SRV", "5 5060 sip.example.com", "sip.example.com"},
+		{"SRV", "sip.example.com", "sip.example.com"},
+	}
+	for _, tc := range preserved {
+		res, err := ClassifyDNSTarget(tc.recordType, tc.content, key)
+		if err != nil {
+			t.Fatalf("ClassifyDNSTarget(%s, %q) error = %v", tc.recordType, tc.content, err)
+		}
+		if res.TargetRedacted {
+			t.Errorf("ClassifyDNSTarget(%s, %q) redacted = true, want false", tc.recordType, tc.content)
+		}
+		if res.Target == nil || res.NormalizedTarget == nil || *res.NormalizedTarget != tc.wantNorm {
+			t.Errorf("ClassifyDNSTarget(%s, %q) = (target=%v, norm=%v), want norm %q", tc.recordType, tc.content, res.Target, res.NormalizedTarget, tc.wantNorm)
+		}
+	}
+
+	redacted := []struct {
+		recordType string
+		content    string
+	}{
+		{"MX", "not-a-num mail.example.com"},
+		{"MX", "10 secret=abc.example.com"},
+		{"MX", "10 mail.example.com extra"},
+		{"SRV", "0 5 99999 sip.example.com"},
+		{"SRV", "0 5 5060 token=abc.example.com"},
+		{"SRV", "0 5"},
+	}
+	for _, tc := range redacted {
+		res, err := ClassifyDNSTarget(tc.recordType, tc.content, key)
+		if err != nil {
+			t.Fatalf("ClassifyDNSTarget(%s, %q) error = %v", tc.recordType, tc.content, err)
+		}
+		if !res.TargetRedacted || res.Target != nil || res.NormalizedTarget != nil || res.TargetFingerprint == nil {
+			t.Errorf("ClassifyDNSTarget(%s, %q) = %+v, want redacted with nil target/norm and non-nil fingerprint", tc.recordType, tc.content, res)
+		}
+	}
+}

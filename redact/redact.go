@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -112,36 +113,71 @@ func ClassifyDNSTarget(recordType, content string, key Key) (DNSTargetResult, er
 		return DNSTargetResult{}, nil
 	}
 	source := "cloudflare_dns_record." + strings.ToLower(rt)
-	if shouldRedactDNSTarget(rt, trimmed) {
+	host, ok := extractDNSTargetHost(rt, trimmed)
+	if !ok {
 		fp := String(trimmed, "dns_target", source, key).Marker
 		return DNSTargetResult{
 			TargetFingerprint: &fp,
 			TargetRedacted:    true,
 		}, nil
 	}
-	normalized := NormalizeDNSName(trimmed)
-	if addr, err := netip.ParseAddr(trimmed); err == nil {
+	normalized := NormalizeDNSName(host)
+	if addr, err := netip.ParseAddr(host); err == nil {
 		normalized = addr.String()
 	}
 	fp := String(normalized, "dns_target", source, key).Marker
 	return DNSTargetResult{
-		Target:            &trimmed,
+		Target:            &host,
 		NormalizedTarget:  &normalized,
 		TargetFingerprint: &fp,
 		TargetRedacted:    false,
 	}, nil
 }
 
-func shouldRedactDNSTarget(recordType, content string) bool {
+func extractDNSTargetHost(recordType, content string) (string, bool) {
 	switch recordType {
-	case "A", "AAAA", "CNAME", "NS", "MX", "PTR", "SRV", "ALIAS":
+	case "A", "AAAA", "CNAME", "NS", "PTR", "ALIAS":
 		if strings.ContainsAny(content, " \t\r\n?&=;") || LooksSecretLike(content) {
-			return true
+			return "", false
 		}
-		return false
+		return content, true
+	case "MX":
+		return extractStructuredTargetHost(content, 1)
+	case "SRV":
+		return extractStructuredTargetHost(content, 2, 3)
 	default:
-		return true
+		return "", false
 	}
+}
+
+func extractStructuredTargetHost(content string, numericPrefixCounts ...int) (string, bool) {
+	if strings.ContainsAny(content, "\r\n?&=;") {
+		return "", false
+	}
+	fields := strings.Fields(content)
+	if len(fields) == 0 {
+		return "", false
+	}
+	allowed := len(fields) == 1
+	for _, n := range numericPrefixCounts {
+		if len(fields) == n+1 {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return "", false
+	}
+	for _, numField := range fields[:len(fields)-1] {
+		if _, err := strconv.ParseUint(numField, 10, 16); err != nil {
+			return "", false
+		}
+	}
+	host := fields[len(fields)-1]
+	if host == "" || LooksSecretLike(host) {
+		return "", false
+	}
+	return host, true
 }
 
 // LogpushDestination holds credential-free metadata parsed from a Logpush destination_conf.
