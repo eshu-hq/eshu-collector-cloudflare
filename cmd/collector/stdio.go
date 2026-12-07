@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -162,9 +163,9 @@ func parseLiveStdioPlan(plan stdioPlan, config map[string]any, sourceURI string,
 	return plan, nil
 }
 
-func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string) (string, bool)) (sdk.Result, string, error) {
+func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string) (string, bool), metrics cloudflare.MetricsRecorder, logger *slog.Logger) (sdk.Result, string, error) {
 	if !plan.liveMode {
-		return collectFilePlan(ctx, plan.inputPath, plan.sourceURI, plan.previousDigest, plan.claim, plan.limits)
+		return collectFilePlan(ctx, plan.inputPath, plan.sourceURI, plan.previousDigest, plan.claim, plan.limits, metrics, logger)
 	}
 	var token string
 	if lookupEnv != nil {
@@ -199,6 +200,8 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 		Provider:            client,
 		RedactionKey:        key,
 		Limits:              plan.limits,
+		Metrics:             metrics,
+		Logger:              logger,
 	})
 	if err != nil {
 		return sdk.Result{}, "", err
@@ -213,7 +216,7 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 	return res, digest, nil
 }
 
-func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest string, claim sdk.Claim, limits collector.ResourceUse) (sdk.Result, string, error) {
+func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest string, claim sdk.Claim, limits collector.ResourceUse, metrics cloudflare.MetricsRecorder, logger *slog.Logger) (sdk.Result, string, error) {
 	cleanPath := filepath.Clean(inputPath)
 	root, err := os.OpenRoot(filepath.Dir(cleanPath))
 	if err != nil {
@@ -245,6 +248,8 @@ func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest s
 		Provider:            provider,
 		RedactionKey:        key,
 		Limits:              limits,
+		Metrics:             metrics,
+		Logger:              logger,
 	})
 	if err != nil {
 		return sdk.Result{}, "", err

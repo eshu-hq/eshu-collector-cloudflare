@@ -250,3 +250,17 @@ func TestPaginateOversizeFactAndNonPageableStates(t *testing.T) {
 		t.Fatalf("PagedResult marshal = %s, %v", wire, err)
 	}
 }
+
+func TestEffectivePageBoundClampsAboveHostSafeLimit(t *testing.T) {
+	t.Parallel()
+
+	if got := effectivePageBound(DefaultStdoutLimitBytes); got != DefaultMaxPageBytes {
+		t.Fatalf("effectivePageBound(%d) = %d, want clamped %d", DefaultStdoutLimitBytes, got, DefaultMaxPageBytes)
+	}
+	if got := effectivePageBound(DefaultStdoutLimitBytes * 2); got != DefaultMaxPageBytes {
+		t.Fatalf("effectivePageBound(%d) = %d, want clamped %d", DefaultStdoutLimitBytes*2, got, DefaultMaxPageBytes)
+	}
+	if got := effectivePageBound(128 * 1024); got != 128*1024 {
+		t.Fatalf("effectivePageBound(128KiB) = %d, want 131072", got)
+	}
+}

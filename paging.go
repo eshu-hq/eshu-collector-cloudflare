@@ -114,6 +114,9 @@ func countPagedFacts(pages [][]sdk.Fact) int {
 
 func effectivePageBound(maxPageBytes int64) int64 {
 	if maxPageBytes > 0 {
+		if maxPageBytes > DefaultMaxPageBytes {
+			return DefaultMaxPageBytes
+		}
 		return maxPageBytes
 	}
 	return DefaultMaxPageBytes

@@ -10,11 +10,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
+	"github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"go.opentelemetry.io/otel"
 )
 
 const (
@@ -71,6 +74,14 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	}
 
 	monitor := collector.NewMonitor()
+	var metrics cloudflare.MetricsRecorder
+	otelMetrics, metricsErr := cloudflare.NewOTELMetrics(otel.GetMeterProvider())
+	if metricsErr != nil {
+		metrics = cloudflare.DiscardMetrics()
+	} else {
+		metrics = otelMetrics
+	}
+	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	var result sdk.Result
 	var outcomeDigest string
 	var err error
@@ -84,12 +95,12 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 			emitProtocol = plan.protocol
 			emitContinuation = plan.continuation
 			result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-				return collectStdioPlan(ctx, plan, lookupEnv)
+				return collectStdioPlan(ctx, plan, lookupEnv, metrics, logger)
 			}, limits)
 		}
 	} else {
 		result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits)
+			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits, metrics, logger)
 		}, limits)
 	}
 

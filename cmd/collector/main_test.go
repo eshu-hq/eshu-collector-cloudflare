@@ -5,13 +5,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func stderrHealth(t *testing.T, stderr string) map[string]any {
@@ -189,5 +194,42 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 	_ = json.Unmarshal(rlOut.Bytes(), &rlRes)
 	if rlRes.State != sdk.ResultRetryable || rlRes.Statuses[0].RetryAfterSeconds != 12 {
 		t.Fatalf("429 stdio result = %+v", rlRes)
+	}
+}
+
+func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
+	prev := otel.GetMeterProvider()
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	otel.SetMeterProvider(provider)
+	t.Cleanup(func() { otel.SetMeterProvider(prev) })
+
+	var out, errBuf bytes.Buffer
+	fixture := filepath.Join("..", "..", "testdata", "complete.json")
+	if err := run([]string{"--input", fixture}, strings.NewReader(""), &out, &errBuf, nil); err != nil {
+		t.Fatalf("run(--input) error = %v", err)
+	}
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("reader.Collect() error = %v", err)
+	}
+	seen := make(map[string]bool)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			seen[m.Name] = true
+		}
+	}
+	for _, want := range []string{
+		"eshu_dp_cloudflare_claims_total",
+		"eshu_dp_cloudflare_facts_emitted_total",
+		"eshu_dp_cloudflare_claim_duration_seconds",
+	} {
+		if !seen[want] {
+			t.Errorf("production run missing OTel metric %q (collected: %v)", want, seen)
+		}
+	}
+	if !strings.Contains(errBuf.String(), `"msg":"cloudflare claim collected"`) {
+		t.Fatalf("stderr missing per-claim structured log line:\n%s", errBuf.String())
 	}
 }

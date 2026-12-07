@@ -42,7 +42,7 @@ Top-level authentication (`401`), rate limits (`429`), and server errors (`5xx`)
 All sanitization runs in [redact/redact.go](../redact/redact.go) before facts enter `cloudflare.Generation`:
 
 1. **WAF and edge rule expressions:** Raw rule expressions are passed through keyed HMAC-SHA256 (`ExpressionFingerprint`: `redacted:hmac-sha256:<hex>`) and never emitted.
-2. **Transform rules:** `http_request_late_transform` rules extract only modified HTTP header names (`ModifiedHeaders`); header values are dropped.
+2. **Transform rules:** `http_request_late_transform` rules extract only modified HTTP header names (`modified_header_names`); header values are dropped.
 3. **DNS records:** `A`, `AAAA`, `CNAME`, `NS`, `MX`, `PTR`, `SRV`, and `ALIAS` records preserve canonical hostnames/IPs in `Target` and `NormalizedTarget` (parsing numeric priority/weight/port prefixes for `MX`/`SRV`, and redacting any malformed, query-bearing, or secret-like values) for cross-cloud origin correlation. `TXT`, `SPF`, and secret-like records omit `Target`/`NormalizedTarget`, set `TargetRedacted: true`, and emit only `TargetFingerprint`. Secret-like DNS comments are dropped.
 4. **Tunnel origins:** `SanitizeOriginService` strips userinfo, paths, query strings, and fragments (for example `http://user:pass@origin.internal:8080/health?token=x` becomes `http://origin.internal:8080`).
 5. **Logpush jobs:** Only metadata is collected; log payloads are never fetched. `SanitizeLogpushDestination` drops userinfo and query tokens while keeping sanitized `Scheme`, `Host`/`Bucket`, `PathPrefix`, and `DestinationFingerprint`.
@@ -99,7 +99,7 @@ componentExtensionCollector:
           maxRecordsPerClaim: 10000
           maxPayloadBytes: 262144
           claimTimeoutSeconds: 120
-          maxPageBytes: 4194304
+          maxPageBytes: 4128768
       grants:
         allowedFactKinds:
           - cloudflare_zone
