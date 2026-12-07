@@ -5,7 +5,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,27 +12,59 @@ import (
 	"strings"
 	"testing"
 
+	collector "github.com/eshu-hq/eshu-collector-cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
-	"go.opentelemetry.io/otel"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
-	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-func stderrHealth(t *testing.T, stderr string) map[string]any {
+func stderrHealthAndResource(t *testing.T, stderr string) (map[string]any, map[string]any) {
 	t.Helper()
 	for _, line := range strings.Split(stderr, "\n") {
 		if payload, ok := strings.CutPrefix(line, "collector health: "); ok {
 			var decoded struct {
-				Health map[string]any `json:"health"`
+				Health   map[string]any `json:"health"`
+				Resource map[string]any `json:"resource"`
 			}
 			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
 				t.Fatalf("decode health JSON: %v", err)
 			}
-			return decoded.Health
+			return decoded.Health, decoded.Resource
 		}
 	}
 	t.Fatalf("no health line in stderr: %q", stderr)
-	return nil
+	return nil, nil
+}
+
+func stderrHealth(t *testing.T, stderr string) map[string]any {
+	t.Helper()
+	h, _ := stderrHealthAndResource(t, stderr)
+	return h
+}
+
+type parsedMetricsEnvelope struct {
+	Metrics []struct {
+		Name   string `json:"name"`
+		Points []struct {
+			Attributes map[string]string `json:"attributes"`
+			Value      *int64            `json:"value"`
+			Count      *uint64           `json:"count"`
+			Sum        *float64          `json:"sum"`
+		} `json:"points"`
+	} `json:"metrics"`
+}
+
+func stderrMetrics(t *testing.T, stderr string) parsedMetricsEnvelope {
+	t.Helper()
+	for _, line := range strings.Split(stderr, "\n") {
+		if payload, ok := strings.CutPrefix(line, "collector metrics: "); ok {
+			var decoded parsedMetricsEnvelope
+			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
+				t.Fatalf("decode metrics JSON: %v", err)
+			}
+			return decoded
+		}
+	}
+	t.Fatalf("no collector metrics line in stderr: %q", stderr)
+	return parsedMetricsEnvelope{}
 }
 
 func TestFileModeAndUnchangedAndBudgetFailures(t *testing.T) {
@@ -198,11 +229,7 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 }
 
 func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
-	prev := otel.GetMeterProvider()
-	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	otel.SetMeterProvider(provider)
-	t.Cleanup(func() { otel.SetMeterProvider(prev) })
+	t.Parallel()
 
 	var out, errBuf bytes.Buffer
 	fixture := filepath.Join("..", "..", "testdata", "complete.json")
@@ -210,14 +237,28 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 		t.Fatalf("run(--input) error = %v", err)
 	}
 
-	var rm metricdata.ResourceMetrics
-	if err := reader.Collect(context.Background(), &rm); err != nil {
-		t.Fatalf("reader.Collect() error = %v", err)
-	}
-	seen := make(map[string]bool)
-	for _, sm := range rm.ScopeMetrics {
-		for _, m := range sm.Metrics {
-			seen[m.Name] = true
+	emitted := stderrMetrics(t, errBuf.String())
+	seen := make(map[string]int, len(emitted.Metrics))
+	var claimsTotal int64
+	var factsTotal int64
+	var durationCount uint64
+	for _, m := range emitted.Metrics {
+		seen[m.Name] = len(m.Points)
+		for _, pt := range m.Points {
+			switch m.Name {
+			case "eshu_dp_cloudflare_claims_total":
+				if pt.Value != nil {
+					claimsTotal += *pt.Value
+				}
+			case "eshu_dp_cloudflare_facts_emitted_total":
+				if pt.Value != nil {
+					factsTotal += *pt.Value
+				}
+			case "eshu_dp_cloudflare_claim_duration_seconds":
+				if pt.Count != nil {
+					durationCount += *pt.Count
+				}
+			}
 		}
 	}
 	for _, want := range []string{
@@ -225,11 +266,97 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 		"eshu_dp_cloudflare_facts_emitted_total",
 		"eshu_dp_cloudflare_claim_duration_seconds",
 	} {
-		if !seen[want] {
-			t.Errorf("production run missing OTel metric %q (collected: %v)", want, seen)
+		if seen[want] == 0 {
+			t.Errorf("production run missing OTel metric %q in stderr collector metrics (seen: %v)", want, seen)
 		}
+	}
+	if claimsTotal != 1 || factsTotal != 12 || durationCount != 1 {
+		t.Fatalf("unexpected metric totals: claims=%d facts=%d durationCount=%d", claimsTotal, factsTotal, durationCount)
 	}
 	if !strings.Contains(errBuf.String(), `"msg":"cloudflare claim collected"`) {
 		t.Fatalf("stderr missing per-claim structured log line:\n%s", errBuf.String())
+	}
+
+	// Failure path also flushes collector metrics and emits structured failure claim log.
+	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer unauthSrv.Close()
+	failReq := sdkRequest{
+		ProtocolVersion: collector.ProtocolVersionV1Alpha3,
+		Claim:           demoClaim(),
+		Config:          map[string]any{"account_id": "acct-live", "base_url": unauthSrv.URL},
+	}
+	var failIn, failOut, failErr bytes.Buffer
+	if err := json.NewEncoder(&failIn).Encode(failReq); err != nil {
+		t.Fatal(err)
+	}
+	failEnv := func(k string) (string, bool) {
+		switch k {
+		case cloudflareAuthEnv:
+			return "cf-live-test-token", true
+		case redactionKeyEnv:
+			return "live-redaction-key", true
+		default:
+			return "", false
+		}
+	}
+	if err := run([]string{"--sdk-stdio"}, &failIn, &failOut, &failErr, failEnv); err != nil {
+		t.Fatalf("run(401) error = %v", err)
+	}
+	failMetrics := stderrMetrics(t, failErr.String())
+	foundAuthDenied := false
+	for _, m := range failMetrics.Metrics {
+		if m.Name != "eshu_dp_cloudflare_claims_total" {
+			continue
+		}
+		for _, pt := range m.Points {
+			if pt.Attributes["outcome"] == "terminal" && pt.Attributes["failure_class"] == "auth_denied" && pt.Value != nil && *pt.Value == 1 {
+				foundAuthDenied = true
+			}
+		}
+	}
+	if !foundAuthDenied {
+		t.Fatalf("failure path collector metrics missing terminal/auth_denied claim counter: %+v", failMetrics)
+	}
+	if !strings.Contains(failErr.String(), `"failure_class":"auth_denied"`) {
+		t.Fatalf("failure path stderr missing failure_class claim log:\n%s", failErr.String())
+	}
+}
+
+func TestRunClampsMaxPageBytesAtCommandBoundary(t *testing.T) {
+	t.Parallel()
+
+	fixture := filepath.Join("..", "..", "testdata", "complete.json")
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"--input", fixture, "--max-page-bytes", "8388608"}, strings.NewReader(""), &out, &errBuf, nil); err != nil {
+		t.Fatalf("run(--max-page-bytes 8388608) error = %v", err)
+	}
+	_, resource := stderrHealthAndResource(t, errBuf.String())
+	got, ok := resource["max_page_bytes"].(float64)
+	if !ok || int64(got) != collector.DefaultMaxPageBytes {
+		t.Fatalf("CLI health resource.max_page_bytes = %v, want %d", resource["max_page_bytes"], collector.DefaultMaxPageBytes)
+	}
+
+	// Verify --sdk-stdio config.limits.maxPageBytes is also clamped in reported health.
+	req := sdkRequest{
+		ProtocolVersion: collector.ProtocolVersionV1Alpha3,
+		Claim:           demoClaim(),
+		Config: map[string]any{
+			"source": map[string]any{"input": fixture},
+			"limits": map[string]any{"maxPageBytes": float64(8388608)},
+		},
+	}
+	var stdin, sOut, sErr bytes.Buffer
+	if err := json.NewEncoder(&stdin).Encode(req); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"--sdk-stdio"}, &stdin, &sOut, &sErr, nil); err != nil {
+		t.Fatalf("run(--sdk-stdio maxPageBytes=8388608) error = %v", err)
+	}
+	_, sResource := stderrHealthAndResource(t, sErr.String())
+	sGot, ok := sResource["max_page_bytes"].(float64)
+	if !ok || int64(sGot) != collector.DefaultMaxPageBytes {
+		t.Fatalf("stdio health resource.max_page_bytes = %v, want %d", sResource["max_page_bytes"], collector.DefaultMaxPageBytes)
 	}
 }

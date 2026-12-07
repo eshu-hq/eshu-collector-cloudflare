@@ -251,16 +251,49 @@ func TestPaginateOversizeFactAndNonPageableStates(t *testing.T) {
 	}
 }
 
-func TestEffectivePageBoundClampsAboveHostSafeLimit(t *testing.T) {
+func TestClampMaxPageBytesBoundsAboveHostSafeLimit(t *testing.T) {
 	t.Parallel()
 
-	if got := effectivePageBound(DefaultStdoutLimitBytes); got != DefaultMaxPageBytes {
-		t.Fatalf("effectivePageBound(%d) = %d, want clamped %d", DefaultStdoutLimitBytes, got, DefaultMaxPageBytes)
+	if got := ClampMaxPageBytes(0); got != DefaultMaxPageBytes {
+		t.Fatalf("ClampMaxPageBytes(0) = %d, want default %d", got, DefaultMaxPageBytes)
 	}
-	if got := effectivePageBound(DefaultStdoutLimitBytes * 2); got != DefaultMaxPageBytes {
-		t.Fatalf("effectivePageBound(%d) = %d, want clamped %d", DefaultStdoutLimitBytes*2, got, DefaultMaxPageBytes)
+	if got := ClampMaxPageBytes(-10); got != DefaultMaxPageBytes {
+		t.Fatalf("ClampMaxPageBytes(-10) = %d, want default %d", got, DefaultMaxPageBytes)
 	}
-	if got := effectivePageBound(128 * 1024); got != 128*1024 {
-		t.Fatalf("effectivePageBound(128KiB) = %d, want 131072", got)
+	if got := ClampMaxPageBytes(DefaultStdoutLimitBytes); got != DefaultMaxPageBytes {
+		t.Fatalf("ClampMaxPageBytes(%d) = %d, want clamped %d", DefaultStdoutLimitBytes, got, DefaultMaxPageBytes)
+	}
+	if got := ClampMaxPageBytes(DefaultStdoutLimitBytes * 2); got != DefaultMaxPageBytes {
+		t.Fatalf("ClampMaxPageBytes(%d) = %d, want clamped %d", DefaultStdoutLimitBytes*2, got, DefaultMaxPageBytes)
+	}
+	if got := ClampMaxPageBytes(128 * 1024); got != 128*1024 {
+		t.Fatalf("ClampMaxPageBytes(128KiB) = %d, want 131072", got)
+	}
+}
+
+func TestPaginateRejectsPayloadDriftBetweenPages(t *testing.T) {
+	t.Parallel()
+
+	input := testPagingResult(sdk.ResultComplete, 3)
+	factSize, err := FactWireBytes(input.Facts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBound := int64(factSize + 10)
+	_, p0, err := PaginateResult(input, ProtocolVersionV1Alpha3, nil, pageBound)
+	if err != nil || p0 == nil || !p0.More {
+		t.Fatalf("expected multi-page start, got %+v, %v", p0, err)
+	}
+
+	mutated := testPagingResult(sdk.ResultComplete, 3)
+	mutated.Facts[2].Payload = map[string]any{
+		"account_id": "acct-1",
+		"zone_id":    "zone",
+		"zone_name":  "mutated.example.com",
+		"status":     "paused",
+	}
+	_, _, err = PaginateResult(mutated, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: p0.Cursor}, pageBound)
+	if err == nil || !strings.Contains(err.Error(), "source moved") {
+		t.Fatalf("PaginateResult(payload drift) err = %v, want error containing %q", err, "source moved")
 	}
 }

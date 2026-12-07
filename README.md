@@ -56,6 +56,12 @@ Run in SDK host stdio mode (expects one JSON request on `stdin` matching `collec
 go run ./cmd/collector --sdk-stdio < request.json
 ```
 
+Each run writes the SDK result JSON to `stdout` and emits bounded, secret-free operational output on `stderr`:
+
+- Per-claim structured JSON logs (`"msg":"cloudflare claim collected"`, with bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`)
+- `collector health: {...}` containing health state and effective resource bounds
+- `collector metrics: {...}` containing flushed OpenTelemetry `eshu_dp_cloudflare_*` instrument snapshots (counts, sums, and bounded attributes)
+
 ## Configuration and deployment
 
 See [docs/deployment.md](docs/deployment.md) for:

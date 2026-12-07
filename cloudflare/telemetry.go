@@ -141,7 +141,7 @@ func (m *OTELMetrics) RecordRedaction(ctx context.Context, count int) {
 	m.redactions.Add(ctx, int64(count))
 }
 
-func logClaimOutcome(logger *slog.Logger, ctx context.Context, outcome string, factCount int, warningCount int, elapsed time.Duration) {
+func logClaimOutcome(logger *slog.Logger, ctx context.Context, outcome, failureClass string, factCount int, warningCount int, elapsed time.Duration) {
 	if logger == nil {
 		return
 	}
@@ -149,6 +149,7 @@ func logClaimOutcome(logger *slog.Logger, ctx context.Context, outcome string, f
 		ctx,
 		"cloudflare claim collected",
 		slog.String("outcome", outcome),
+		slog.String("failure_class", failureClass),
 		slog.Int("fact_count", factCount),
 		slog.Int("warning_count", warningCount),
 		slog.Int64("duration_ms", elapsed.Milliseconds()),

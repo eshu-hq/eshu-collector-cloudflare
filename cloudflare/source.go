@@ -110,21 +110,22 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 	started := s.cfg.Now().UTC()
 	if !g.IsZero() {
 		if err := grant.Check(g, started); err != nil {
-			s.cfg.Metrics.RecordClaim(ctx, "terminal", FailureClassGrantDenied, s.elapsedSince(started))
+			s.recordClaimOutcome(ctx, "terminal", FailureClassGrantDenied, 0, 0, started)
 			return sdk.Result{}, "", err
 		}
 	}
 	if err := s.validateClaim(claim); err != nil {
-		s.cfg.Metrics.RecordClaim(ctx, "terminal", string(transport.FailureTerminal), s.elapsedSince(started))
+		s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 		return sdk.Result{}, "", err
 	}
 	if strings.TrimSpace(claim.FencingToken) != "" {
 		token, err := strconv.ParseInt(strings.TrimSpace(claim.FencingToken), 10, 64)
 		if err != nil {
+			s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 			return sdk.Result{}, "", fmt.Errorf("claim fencing_token %q must be int64: %w", claim.FencingToken, err)
 		}
 		if err := s.cfg.Tracker.Accept(claim.Scope.ID, claim.GenerationID, token); err != nil {
-			s.cfg.Metrics.RecordClaim(ctx, "terminal", FailureClassStaleGeneration, s.elapsedSince(started))
+			s.recordClaimOutcome(ctx, "terminal", FailureClassStaleGeneration, 0, 0, started)
 			return sdk.Result{}, "", err
 		}
 	}
@@ -141,7 +142,7 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		if failure.TerminalFailure() {
 			outcome = "terminal"
 		}
-		s.cfg.Metrics.RecordClaim(ctx, outcome, failure.FailureClass(), s.elapsedSince(started))
+		s.recordClaimOutcome(ctx, outcome, failure.FailureClass(), 0, 0, started)
 		return sdk.Result{}, "", failure
 	}
 
@@ -158,17 +159,20 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		ObservedAt:          observedAt,
 	})
 	if err != nil {
+		s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 		return sdk.Result{}, "", err
 	}
 	if err := gen.AddAccountSnapshot(snap); err != nil {
+		s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 		return sdk.Result{}, "", err
 	}
 	envelopes, err := gen.Build()
 	if err != nil {
+		s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 		return sdk.Result{}, "", err
 	}
 	if len(envelopes) > s.cfg.Limits.MaxRecordsPerClaim {
-		s.cfg.Metrics.RecordClaim(ctx, "terminal", FailureClassFactBudgetExceeded, s.elapsedSince(started))
+		s.recordClaimOutcome(ctx, "terminal", FailureClassFactBudgetExceeded, 0, 0, started)
 		return terminalBudgetResult(claim, observedAt, FailureClassFactBudgetExceeded), "", nil
 	}
 	facts := make([]sdk.Fact, 0, len(envelopes))
@@ -177,10 +181,11 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 	for _, env := range envelopes {
 		encoded, err := json.Marshal(env.Payload)
 		if err != nil {
+			s.recordClaimOutcome(ctx, "terminal", string(transport.FailureTerminal), 0, 0, started)
 			return sdk.Result{}, "", fmt.Errorf("encode fact payload %q: %w", env.FactKind, err)
 		}
 		if len(encoded) > s.cfg.Limits.MaxPayloadBytes {
-			s.cfg.Metrics.RecordClaim(ctx, "terminal", FailureClassPayloadBudgetExceeded, s.elapsedSince(started))
+			s.recordClaimOutcome(ctx, "terminal", FailureClassPayloadBudgetExceeded, 0, 0, started)
 			return terminalBudgetResult(claim, observedAt, FailureClassPayloadBudgetExceeded), "", nil
 		}
 		facts = append(facts, env.ToSDKFact())
@@ -190,9 +195,7 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 
 	digest := DigestEvidence(envelopes)
 	if s.cfg.PreviousDigest != "" && digest != "" && s.cfg.PreviousDigest == digest {
-		elapsed := s.elapsedSince(started)
-		s.cfg.Metrics.RecordClaim(ctx, string(sdk.ResultUnchanged), "", elapsed)
-		logClaimOutcome(s.cfg.Logger, ctx, string(sdk.ResultUnchanged), 0, 0, elapsed)
+		s.recordClaimOutcome(ctx, string(sdk.ResultUnchanged), "", 0, 0, started)
 		return sdk.Result{
 			ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
 			State:           sdk.ResultUnchanged,
@@ -232,9 +235,7 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		s.cfg.Metrics.RecordWarning(ctx, w.WarningKind, w.Outcome)
 	}
 	s.cfg.Metrics.RecordRedaction(ctx, redactionCount)
-	elapsed := s.elapsedSince(started)
-	s.cfg.Metrics.RecordClaim(ctx, string(state), "", elapsed)
-	logClaimOutcome(s.cfg.Logger, ctx, string(state), len(facts), warningCount, elapsed)
+	s.recordClaimOutcome(ctx, string(state), "", len(facts), warningCount, started)
 
 	return sdk.Result{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
@@ -248,6 +249,12 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		Facts:    facts,
 		Statuses: statuses,
 	}, digest, nil
+}
+
+func (s *ClaimedSource) recordClaimOutcome(ctx context.Context, outcome, failureClass string, factCount, warningCount int, started time.Time) {
+	elapsed := s.elapsedSince(started)
+	s.cfg.Metrics.RecordClaim(ctx, outcome, failureClass, elapsed)
+	logClaimOutcome(s.cfg.Logger, ctx, outcome, failureClass, factCount, warningCount, elapsed)
 }
 
 func (s *ClaimedSource) validateClaim(claim sdk.Claim) error {

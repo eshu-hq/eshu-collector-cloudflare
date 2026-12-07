@@ -4,11 +4,15 @@
 package cloudflare
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -195,4 +199,121 @@ func TestSourceEnforcesGrantFencingAndProviderErrorMapping(t *testing.T) {
 	if !ok || res.State != sdk.ResultRetryable || res.Statuses[0].RetryAfterSeconds != 20 {
 		t.Fatalf("ResultFromError(429) = (%+v, %v)", res, ok)
 	}
+}
+
+func TestSourceLogsClaimOutcomeOnFailures(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	provider := loadTestFixtureProvider(t)
+	key := testRedactionKey(t)
+
+	parseLastLog := func(t *testing.T, buf *bytes.Buffer) map[string]any {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) == 0 || lines[len(lines)-1] == "" {
+			t.Fatalf("expected structured claim log entry, got empty buffer")
+		}
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &entry); err != nil {
+			t.Fatalf("unmarshal claim log %q: %v", lines[len(lines)-1], err)
+		}
+		return entry
+	}
+
+	assertLogOutcome := func(t *testing.T, buf *bytes.Buffer, wantOutcome, wantFailureClass string) {
+		t.Helper()
+		entry := parseLastLog(t, buf)
+		if entry["msg"] != "cloudflare claim collected" {
+			t.Fatalf("log msg = %v, want cloudflare claim collected", entry["msg"])
+		}
+		if entry["outcome"] != wantOutcome {
+			t.Fatalf("log outcome = %v, want %q (full=%v)", entry["outcome"], wantOutcome, entry)
+		}
+		if entry["failure_class"] != wantFailureClass {
+			t.Fatalf("log failure_class = %v, want %q (full=%v)", entry["failure_class"], wantFailureClass, entry)
+		}
+	}
+
+	// 1. Grant denial logs outcome=terminal, failure_class=grant_denied.
+	var grantLog bytes.Buffer
+	tracker := NewGenerationTracker()
+	src, err := NewClaimedSource(SourceConfig{
+		CollectorInstanceID: "cf-primary",
+		AccountID:           "acct-example-001",
+		Provider:            provider,
+		RedactionKey:        key,
+		Tracker:             tracker,
+		Logger:              slog.New(slog.NewJSONHandler(&grantLog, nil)),
+		Now:                 func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredGrant := validSourceGrant(now)
+	expiredGrant.ExpiresAt = now.Add(-time.Minute)
+	if _, _, err := src.Collect(context.Background(), testClaim("gen-grant"), expiredGrant); !errors.Is(err, grant.ErrDenied) {
+		t.Fatalf("expired grant err = %v, want ErrDenied", err)
+	}
+	assertLogOutcome(t, &grantLog, "terminal", FailureClassGrantDenied)
+
+	// 2. Stale fencing logs outcome=terminal, failure_class=stale_generation.
+	claimHigh := testClaim("gen-high")
+	claimHigh.FencingToken = "10"
+	if _, _, err := src.Collect(context.Background(), claimHigh, grant.Grant{}); err != nil {
+		t.Fatalf("claimHigh err = %v", err)
+	}
+	grantLog.Reset()
+	claimLow := testClaim("gen-low")
+	claimLow.FencingToken = "9"
+	if _, _, err := src.Collect(context.Background(), claimLow, grant.Grant{}); !errors.Is(err, ErrStaleGeneration) {
+		t.Fatalf("claimLow err = %v, want ErrStaleGeneration", err)
+	}
+	assertLogOutcome(t, &grantLog, "terminal", FailureClassStaleGeneration)
+
+	// 3. Payload budget exceeded logs outcome=terminal, failure_class=payload-budget-exceeded.
+	var payloadLog bytes.Buffer
+	payloadSrc, err := NewClaimedSource(SourceConfig{
+		CollectorInstanceID: "cf-primary",
+		AccountID:           "acct-example-001",
+		Provider:            provider,
+		RedactionKey:        key,
+		Limits:              collector.ResourceUse{MaxRecordsPerClaim: 100, MaxPayloadBytes: 10, ClaimTimeoutSeconds: 60},
+		Logger:              slog.New(slog.NewJSONHandler(&payloadLog, nil)),
+		Now:                 func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pRes, _, err := payloadSrc.Collect(context.Background(), testClaim("gen-payload"), grant.Grant{})
+	if err != nil || pRes.State != sdk.ResultTerminal {
+		t.Fatalf("payload budget = (%+v, %v)", pRes, err)
+	}
+	assertLogOutcome(t, &payloadLog, "terminal", FailureClassPayloadBudgetExceeded)
+
+	// 4. Provider HTTP 401 logs outcome=terminal, failure_class=auth_denied.
+	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer unauthSrv.Close()
+	var authLog bytes.Buffer
+	authClient, err := NewClient(ClientConfig{BaseURL: unauthSrv.URL, Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	authSrc, err := NewClaimedSource(SourceConfig{
+		CollectorInstanceID: "cf-primary",
+		AccountID:           "acct-example-001",
+		Provider:            authClient,
+		RedactionKey:        key,
+		Logger:              slog.New(slog.NewJSONHandler(&authLog, nil)),
+		Now:                 func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := authSrc.Collect(context.Background(), testClaim("gen-401"), grant.Grant{}); err == nil {
+		t.Fatal("401 collect succeeded, want error")
+	}
+	assertLogOutcome(t, &authLog, "terminal", string(transport.FailureAuthDenied))
 }

@@ -17,7 +17,7 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
 	"github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
-	"go.opentelemetry.io/otel"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
 const (
@@ -72,15 +72,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	if *maxPageBytes > 0 {
 		limits.MaxPageBytes = *maxPageBytes
 	}
+	limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(limits.MaxPageBytes)))
 
 	monitor := collector.NewMonitor()
-	var metrics cloudflare.MetricsRecorder
-	otelMetrics, metricsErr := cloudflare.NewOTELMetrics(otel.GetMeterProvider())
+	reader := sdkmetric.NewManualReader()
+	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	metrics, metricsErr := cloudflare.NewOTELMetrics(meterProvider)
 	if metricsErr != nil {
-		metrics = cloudflare.DiscardMetrics()
-	} else {
-		metrics = otelMetrics
+		_ = meterProvider.Shutdown(context.Background())
+		return fmt.Errorf("initialize cloudflare metrics: %w", metricsErr)
 	}
+	defer flushMetrics(stderr, reader, meterProvider)
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	var result sdk.Result
 	var outcomeDigest string
@@ -91,6 +93,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
 		if err == nil {
+			plan.limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(plan.limits.MaxPageBytes)))
 			limits = plan.limits
 			emitProtocol = plan.protocol
 			emitContinuation = plan.continuation

@@ -60,11 +60,17 @@ func SplitFacts(facts []sdk.Fact, maxPageBytes int64) ([][]sdk.Fact, error) {
 	return sdk.SplitFacts(facts, maxPageBytes)
 }
 
-// PageDigest computes the order-independent hash of a fact stream's (kind, stable_key) set.
+// PageDigest computes the order-independent hash of a fact stream's
+// (kind, stable_key, payload) set so payload drift between page calls fails closed.
 func PageDigest(facts []sdk.Fact) string {
 	parts := make([]string, 0, len(facts))
 	for _, fact := range facts {
-		parts = append(parts, fact.Kind+"\x00"+fact.StableKey)
+		raw, err := json.Marshal(fact.Payload)
+		payload := string(raw)
+		if err != nil {
+			payload = fmt.Sprintf("marshal-error:%v", err)
+		}
+		parts = append(parts, fact.Kind+"\x00"+fact.StableKey+"\x00"+payload)
 	}
 	sort.Strings(parts)
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
@@ -112,7 +118,9 @@ func countPagedFacts(pages [][]sdk.Fact) int {
 	return total
 }
 
-func effectivePageBound(maxPageBytes int64) int64 {
+// ClampMaxPageBytes bounds maxPageBytes to the host-safe DefaultMaxPageBytes
+// ceiling (DefaultStdoutLimitBytes minus PageEnvelopeHeadroomBytes).
+func ClampMaxPageBytes(maxPageBytes int64) int64 {
 	if maxPageBytes > 0 {
 		if maxPageBytes > DefaultMaxPageBytes {
 			return DefaultMaxPageBytes
@@ -146,7 +154,7 @@ func PaginateResult(result sdk.Result, protocol string, continuation *PageContin
 		return result, nil, nil
 	}
 	result.Facts = canonicalFactOrder(result.Facts)
-	bound := effectivePageBound(maxPageBytes)
+	bound := ClampMaxPageBytes(maxPageBytes)
 	if continuation != nil {
 		return emitResumePage(result, continuation, bound)
 	}

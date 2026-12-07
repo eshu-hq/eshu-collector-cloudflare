@@ -53,8 +53,8 @@ func TestOTELMetricsRecordsBoundedSignals(t *testing.T) {
 
 	var logBuf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
-	logClaimOutcome(logger, ctx, "complete", 2, 0, 50*time.Millisecond)
-	if !bytes.Contains(logBuf.Bytes(), []byte(`"outcome":"complete"`)) {
+	logClaimOutcome(logger, ctx, "complete", "", 2, 0, 50*time.Millisecond)
+	if !bytes.Contains(logBuf.Bytes(), []byte(`"outcome":"complete"`)) || !bytes.Contains(logBuf.Bytes(), []byte(`"failure_class":""`)) {
 		t.Fatalf("unexpected log output: %s", logBuf.String())
 	}
 	DiscardMetrics().RecordClaim(ctx, "ok", "", 0)
