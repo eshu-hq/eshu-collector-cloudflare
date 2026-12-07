@@ -1,0 +1,175 @@
+{
+  "account_id": "acct-example-001",
+  "account_name": "Example Edge Account",
+  "observed_at": "2026-12-07T12:00:00Z",
+  "zones": [
+    {
+      "id": "zone-example-001",
+      "name": "example.com",
+      "status": "active",
+      "paused": false,
+      "type": "full",
+      "plan_name": "Enterprise",
+      "development_mode": false,
+      "name_servers": [
+        "ada.ns.cloudflare.com",
+        "bob.ns.cloudflare.com"
+      ],
+      "original_name_servers": [
+        "ns1.legacy-dns.example.net"
+      ],
+      "tls_mode": "strict",
+      "min_tls_version": "1.2",
+      "always_use_https": true,
+      "dns_records": [
+        {
+          "id": "rec-cname-001",
+          "name": "app.example.com.",
+          "type": "CNAME",
+          "proxied": true,
+          "proxiable": true,
+          "content": "example-alb-123456.us-east-1.elb.amazonaws.com.",
+          "ttl_seconds": 1,
+          "tags": ["env:prod", "edge:public"]
+        },
+        {
+          "id": "rec-a-002",
+          "name": "direct.example.com",
+          "type": "A",
+          "proxied": false,
+          "proxiable": true,
+          "content": "198.51.100.10",
+          "ttl_seconds": 300
+        },
+        {
+          "id": "rec-txt-003",
+          "name": "_verify.example.com",
+          "type": "TXT",
+          "proxied": false,
+          "proxiable": false,
+          "content": "eshu-synthetic-verification-record",
+          "ttl_seconds": 300
+        }
+      ],
+      "waf_rulesets": [
+        {
+          "id": "rs-waf-managed-001",
+          "name": "Managed WAF Baseline",
+          "kind": "zone",
+          "phase": "http_request_firewall_managed",
+          "version": "1",
+          "enabled": true,
+          "rules": [
+            {
+              "id": "waf-rule-exec-001",
+              "action": "execute",
+              "enabled": true,
+              "ref": "cf-managed-owasp",
+              "category": "managed",
+              "description": "Execute Cloudflare Managed Ruleset",
+              "managed_ruleset": "efb7b8c949ac4650a09736fc376e9aee",
+              "expression_label": "managed-owasp-baseline"
+            }
+          ]
+        },
+        {
+          "id": "rs-waf-custom-002",
+          "name": "Custom Admin Guard",
+          "kind": "zone",
+          "phase": "http_request_firewall_custom",
+          "version": "3",
+          "enabled": true,
+          "rules": [
+            {
+              "id": "waf-rule-custom-001",
+              "action": "block",
+              "enabled": true,
+              "ref": "block-admin-probes",
+              "category": "custom",
+              "description": "Block unauthorized admin probes",
+              "expression_label": "custom-admin-probe-filter"
+            }
+          ]
+        }
+      ],
+      "edge_rules": [
+        {
+          "id": "edge-origin-001",
+          "rule_family": "origin_rule",
+          "enabled": true,
+          "ruleset_id": "rs-origin-001",
+          "phase": "http_request_origin",
+          "description": "Route API hostname to origin port 8443",
+          "action": "route",
+          "priority": 1,
+          "target_hostnames": ["app.example.com"],
+          "origin_host_override": "example-alb-123456.us-east-1.elb.amazonaws.com",
+          "origin_port_override": 8443,
+          "expression_label": "origin-api-route"
+        },
+        {
+          "id": "edge-transform-001",
+          "rule_family": "transform_rule",
+          "enabled": true,
+          "ruleset_id": "rs-transform-001",
+          "phase": "http_request_late_transform",
+          "description": "Stamp edge routing header names",
+          "action": "rewrite",
+          "priority": 1,
+          "modified_header_names": ["X-Edge-Region", "X-Origin-Verify"],
+          "expression_label": "transform-edge-headers"
+        },
+        {
+          "id": "edge-page-001",
+          "rule_family": "page_rule",
+          "enabled": true,
+          "description": "Redirect legacy portal host",
+          "action": "forwarding_url",
+          "priority": 1,
+          "target_hostnames": ["legacy.example.com"],
+          "expression_label": "page-rule-legacy-redirect"
+        }
+      ],
+      "logpush_jobs": [
+        {
+          "id": "8001",
+          "dataset": "http_requests",
+          "enabled": true,
+          "name": "prod-http-s3",
+          "destination_conf": "s3://example-edge-logs/cloudflare/http_requests?region=us-east-1",
+          "frequency": "high",
+          "kind": "edge",
+          "last_complete_at": "2026-12-07T11:55:00Z"
+        }
+      ]
+    }
+  ],
+  "tunnels": [
+    {
+      "id": "tun-example-001",
+      "name": "prod-edge-tunnel",
+      "status": "healthy",
+      "tunnel_type": "cfd_tunnel",
+      "remote_config": true,
+      "connection_count": 2,
+      "ingress_hostnames": ["internal.example.com"],
+      "origin_services": ["http://internal-svc.local:8080"],
+      "connector_versions": ["2026.2.0"],
+      "created_at": "2026-01-15T12:00:00Z"
+    }
+  ],
+  "access_apps": [
+    {
+      "id": "app-example-001",
+      "name": "Admin Portal",
+      "type": "self_hosted",
+      "domain": "admin.example.com",
+      "self_hosted_domains": ["admin.example.com"],
+      "session_duration": "12h",
+      "allowed_idp_count": 1,
+      "policy_count": 2,
+      "service_auth_enabled": true,
+      "auto_redirect_to_identity": false
+    }
+  ]
+}

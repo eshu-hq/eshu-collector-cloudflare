@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	collector "github.com/eshu-hq/eshu-collector-cloudflare"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
+)
+
+func TestParseSDKStdioValidationAndDerivation(t *testing.T) {
+	t.Parallel()
+
+	// Derive account_id from claim.Scope.ID when config.account_id omitted,
+	// plus normalize claim defaults and parse zone_ids / limits.
+	rawValid, _ := json.Marshal(map[string]any{
+		"protocol_version": "collector-sdk/v1alpha3",
+		"claim": map[string]any{
+			"scope":         map[string]any{"id": "cloudflare:account:acct-scope-9", "kind": "cloudflare_account"},
+			"source_run_id": "run-1",
+			"work_item_id":  "work-1",
+			"fencing_token": "1",
+			"config_handle": "cfg",
+		},
+		"config": map[string]any{
+			"account_name": "Scope Account",
+			"zone_ids":     []string{"z-1", " "},
+			"limits": map[string]any{
+				"maxRecordsPerClaim":  50,
+				"maxPayloadBytes":     8192,
+				"claimTimeoutSeconds": 30,
+				"maxPageBytes":        65536,
+			},
+		},
+	})
+	plan, err := parseSDKStdio(bytes.NewReader(rawValid))
+	if err != nil {
+		t.Fatalf("parseSDKStdio(valid) error = %v", err)
+	}
+	if !plan.liveMode || plan.accountID != "acct-scope-9" || plan.accountName != "Scope Account" || len(plan.zoneIDs) != 1 || plan.zoneIDs[0] != "z-1" {
+		t.Fatalf("unexpected plan: %+v", plan)
+	}
+	if plan.claim.ComponentID != collector.ComponentID || plan.limits.MaxRecordsPerClaim != 50 {
+		t.Fatalf("normalized claim/limits unexpected: %+v / %+v", plan.claim, plan.limits)
+	}
+
+	invalidPayloads := []string{
+		`{not-json`,
+		`{"protocol_version":"collector-sdk/v1alpha1"}{"extra":true}`,
+		`{"protocol_version":"collector-sdk/v99"}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","continuation":{"cursor":"c"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"source":"bad"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"limits":"bad"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"limits":{"maxRecordsPerClaim":"fifty"}}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"limits":{"maxRecordsPerClaim":0}}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"limits":{"maxRecordsPerClaim":1.5}}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"zone_ids":"not-an-array"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"zone_ids":[123]}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"account_id":123}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"account_name":123}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"account_id":"a","base_url":"https://user:pass@api.cloudflare.com/client/v4"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"account_id":"a","api_token_env":"WRONG_ENV"}}`,
+		`{"protocol_version":"collector-sdk/v1alpha1","config":{"account_id":"a","source":{"redactionKeyEnv":"WRONG_ENV"}}}`,
+	}
+	for _, raw := range invalidPayloads {
+		if _, err := parseSDKStdio(strings.NewReader(raw)); err == nil {
+			t.Errorf("parseSDKStdio(%s) = nil, want error", raw)
+		}
+	}
+}
+
+func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
+	t.Parallel()
+
+	// Unknown flag returns error.
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"--no-such-flag"}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
+		t.Fatal("unknown flag succeeded, want error")
+	}
+	// Missing fixture file fails closed and observes stderr health.
+	out.Reset()
+	errBuf.Reset()
+	if err := run([]string{"--input", "does-not-exist.json"}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
+		t.Fatal("missing input succeeded, want error")
+	}
+	if !strings.Contains(errBuf.String(), "collector health:") {
+		t.Fatalf("stderr missing health line: %s", errBuf.String())
+	}
+
+	// Missing redaction key in live mode fails closed.
+	tokOnly := func(k string) (string, bool) {
+		if k == cloudflareAuthEnv {
+			return "cf-tok", true
+		}
+		return "", false
+	}
+	reqBytes, _ := json.Marshal(sdkRequest{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           demoClaim(),
+		Config:          map[string]any{"account_id": "acct-1", "base_url": "https://api.cloudflare.com/client/v4"},
+	})
+	out.Reset()
+	errBuf.Reset()
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(reqBytes), &out, &errBuf, tokOnly); err == nil {
+		t.Fatal("missing redaction key succeeded, want error")
+	}
+
+	// Live HTTP 401 -> ResultTerminal; HTTP 503 -> ResultRetryable.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/unauth/zones" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	liveEnv := func(k string) (string, bool) {
+		switch k {
+		case cloudflareAuthEnv:
+			return "cf-tok", true
+		case redactionKeyEnv:
+			return "rk-material", true
+		default:
+			return "", false
+		}
+	}
+	for _, tc := range []struct {
+		prefix    string
+		wantState sdk.ResultState
+	}{
+		{"/unauth", sdk.ResultTerminal},
+		{"/unavail", sdk.ResultRetryable},
+	} {
+		rBytes, _ := json.Marshal(sdkRequest{
+			ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+			Claim:           demoClaim(),
+			Config:          map[string]any{"account_id": "acct-1", "base_url": srv.URL + tc.prefix},
+		})
+		out.Reset()
+		errBuf.Reset()
+		if err := run([]string{"--sdk-stdio"}, bytes.NewReader(rBytes), &out, &errBuf, liveEnv); err != nil {
+			t.Fatalf("%s run() error = %v", tc.prefix, err)
+		}
+		var res sdk.Result
+		if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.State != tc.wantState {
+			t.Fatalf("%s state = %s, want %s", tc.prefix, res.State, tc.wantState)
+		}
+	}
+
+	// Digest helpers & timeout path.
+	if got := terminalCause(sdk.Result{}); got != "claim-terminal" {
+		t.Fatalf("terminalCause(empty) = %q, want claim-terminal", got)
+	}
+	if got := firstLine("line1\nline2"); got != "line1" {
+		t.Fatalf("firstLine = %q, want line1", got)
+	}
+	if _, _, err := runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+		<-ctx.Done()
+		return sdk.Result{}, "", ctx.Err()
+	}, collector.ResourceUse{ClaimTimeoutSeconds: 1}); err == nil || !strings.Contains(err.Error(), "wall-time bound") {
+		t.Fatalf("timeout err = %v", err)
+	}
+
+	// Blank redaction key fails closed.
+	blankKeyEnv := func(k string) (string, bool) {
+		switch k {
+		case cloudflareAuthEnv:
+			return "cf-tok", true
+		case redactionKeyEnv:
+			return "   ", true
+		default:
+			return "", false
+		}
+	}
+	out.Reset()
+	errBuf.Reset()
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(reqBytes), &out, &errBuf, blankKeyEnv); err == nil {
+		t.Fatal("blank redaction key succeeded, want error")
+	}
+
+	// Seed error paths: unexpected positional arg and non-directory destination file.
+	out.Reset()
+	errBuf.Reset()
+	if err := run([]string{"seed", "--dest", t.TempDir(), "unexpected"}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
+		t.Fatal("seed unexpected arg succeeded")
+	}
+	fileDest := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(fileDest, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"seed", "--dest", fileDest}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
+		t.Fatal("seed file destination succeeded")
+	}
+	if _, err := stampImage([]byte("apiVersion: eshu.dev/v1alpha1\n"), "ghcr.io/eshu-hq/c@sha256:"+strings.Repeat("a", 64)); err == nil {
+		t.Fatal("stampImage without image line succeeded")
+	}
+}
+
+func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
+	t.Parallel()
+
+	const totalDNSRecords = 5002
+	dnsRecords := make([]map[string]any, totalDNSRecords)
+	for i := range totalDNSRecords {
+		dnsRecords[i] = map[string]any{
+			"id":        fmt.Sprintf("rec-%05d", i),
+			"name":      fmt.Sprintf("h%d.example.com", i),
+			"type":      "A",
+			"proxied":   false,
+			"proxiable": true,
+			"content":   "198.51.100.1",
+			"ttl":       300,
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/zones":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-limit"}}},
+			})
+		case "/zones/z-1/settings/ssl", "/zones/z-1/settings/min_tls_version", "/zones/z-1/settings/always_use_https":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{"id": "s", "value": "strict"}})
+		case "/zones/z-1/dns_records":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  dnsRecords,
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []any{}})
+		}
+	}))
+	defer srv.Close()
+
+	liveEnv := func(k string) (string, bool) {
+		switch k {
+		case cloudflareAuthEnv:
+			return "cf-tok", true
+		case redactionKeyEnv:
+			return "rk-material", true
+		default:
+			return "", false
+		}
+	}
+
+	// Raised maxRecordsPerClaim (above DefaultMaxRecords=5000) collects all 5002 DNS records + 1 zone without truncation.
+	raisedReq, _ := json.Marshal(sdkRequest{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           demoClaim(),
+		Config: map[string]any{
+			"account_id": "acct-limit",
+			"base_url":   srv.URL,
+			"limits":     map[string]any{"maxRecordsPerClaim": 5010},
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(raisedReq), &stdout, &stderr, liveEnv); err != nil {
+		t.Fatalf("run(raised maxRecordsPerClaim) error = %v\nstderr=%s", err, stderr.String())
+	}
+	var raisedRes sdk.Result
+	if err := json.Unmarshal(stdout.Bytes(), &raisedRes); err != nil {
+		t.Fatalf("decode raised result: %v", err)
+	}
+	if raisedRes.State != sdk.ResultComplete || len(raisedRes.Facts) != totalDNSRecords+1 {
+		t.Fatalf("raised limit state=%s facts=%d, want complete/%d", raisedRes.State, len(raisedRes.Facts), totalDNSRecords+1)
+	}
+
+	// Small maxRecordsPerClaim still triggers fact-budget-exceeded via ClaimedSource.
+	tightReq, _ := json.Marshal(sdkRequest{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           demoClaim(),
+		Config: map[string]any{
+			"account_id": "acct-limit",
+			"base_url":   srv.URL,
+			"limits":     map[string]any{"maxRecordsPerClaim": 2},
+		},
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(tightReq), &stdout, &stderr, liveEnv); err != nil {
+		t.Fatalf("run(tight maxRecordsPerClaim) error = %v\nstderr=%s", err, stderr.String())
+	}
+	var tightRes sdk.Result
+	if err := json.Unmarshal(stdout.Bytes(), &tightRes); err != nil {
+		t.Fatalf("decode tight result: %v", err)
+	}
+	if tightRes.State != sdk.ResultTerminal || len(tightRes.Statuses) == 0 || tightRes.Statuses[0].FailureClass != "fact-budget-exceeded" {
+		t.Fatalf("tight limit result = %+v, want terminal fact-budget-exceeded", tightRes)
+	}
+
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 0}); got != 0 {
+		t.Fatalf("clientMaxRecordsForLimits(0) = %d, want 0", got)
+	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: math.MaxInt}); got != math.MaxInt {
+		t.Fatalf("clientMaxRecordsForLimits(MaxInt) = %d, want MaxInt", got)
+	}
+}
+
+func TestRejectEmbeddedConfigSecretsRecursive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		cfg      map[string]any
+		wantPath string
+	}{
+		{
+			name:     "top-level secret",
+			cfg:      map[string]any{"api_token": "raw"},
+			wantPath: "api_token",
+		},
+		{
+			name: "nested map secret",
+			cfg: map[string]any{
+				"source": map[string]any{"api_token": "raw"},
+			},
+			wantPath: "source.api_token",
+		},
+		{
+			name: "slice of map secret",
+			cfg: map[string]any{
+				"items": []any{
+					map[string]any{"name": "ok"},
+					map[string]any{"redaction_key": "raw"},
+				},
+			},
+			wantPath: "items[1].redaction_key",
+		},
+		{
+			name: "deeply nested mixed map and slice",
+			cfg: map[string]any{
+				"outer": map[string]any{
+					"nested": []any{
+						map[string]any{"Password": "raw"},
+					},
+				},
+			},
+			wantPath: "outer.nested[0].Password",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := rejectEmbeddedConfigSecrets(tc.cfg)
+			if err == nil {
+				t.Fatalf("rejectEmbeddedConfigSecrets(%s) = nil, want error mentioning %q", tc.name, tc.wantPath)
+			}
+			if !strings.Contains(err.Error(), tc.wantPath) {
+				t.Fatalf("error = %q, want dotted path %q", err.Error(), tc.wantPath)
+			}
+		})
+	}
+
+	// Excessively deep nesting fails closed instead of recursing unboundedly.
+	deep := map[string]any{"leaf": "ok"}
+	for range 40 {
+		deep = map[string]any{"next": deep}
+	}
+	if err := rejectEmbeddedConfigSecrets(deep); err == nil || !strings.Contains(err.Error(), "depth") {
+		t.Fatalf("rejectEmbeddedConfigSecrets(deep) = %v, want depth error", err)
+	}
+
+	// Safe nested config passes.
+	safe := map[string]any{
+		"account_id":    "acct-1",
+		"api_token_env": cloudflareAuthEnv,
+		"source":        map[string]any{"redactionKeyEnv": redactionKeyEnv},
+		"items":         []any{map[string]any{"zone": "z-1"}},
+	}
+	if err := rejectEmbeddedConfigSecrets(safe); err != nil {
+		t.Fatalf("rejectEmbeddedConfigSecrets(safe) = %v, want nil", err)
+	}
+}
