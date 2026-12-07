@@ -49,6 +49,12 @@ type SourceConfig struct {
 	Metrics             MetricsRecorder
 	Logger              *slog.Logger
 	Now                 func() time.Time
+	// DeferEmissionMetrics delegates facts_emitted_total and non-error
+	// claim outcome recording to the caller after v1alpha3 pagination completes.
+	DeferEmissionMetrics bool
+	// ResumedPage marks page 1+ invocations of a paged v1alpha3 claim so
+	// per-generation counters (claims, warnings, redactions) are recorded once.
+	ResumedPage bool
 }
 
 // ClaimedSource executes bounded Cloudflare collection for one host claim,
@@ -195,7 +201,9 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 
 	digest := DigestEvidence(envelopes)
 	if s.cfg.PreviousDigest != "" && digest != "" && s.cfg.PreviousDigest == digest {
-		s.recordClaimOutcome(ctx, string(sdk.ResultUnchanged), "", 0, 0, started)
+		if !s.cfg.DeferEmissionMetrics {
+			s.recordClaimOutcome(ctx, string(sdk.ResultUnchanged), "", 0, 0, started)
+		}
 		return sdk.Result{
 			ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
 			State:           sdk.ResultUnchanged,
@@ -228,14 +236,18 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		}}
 	}
 
-	for kind, count := range countsByKind {
-		s.cfg.Metrics.RecordFactsEmitted(ctx, kind, count)
+	if !s.cfg.ResumedPage {
+		for _, w := range snap.Warnings {
+			s.cfg.Metrics.RecordWarning(ctx, w.WarningKind, w.Outcome)
+		}
+		s.cfg.Metrics.RecordRedaction(ctx, redactionCount)
 	}
-	for _, w := range snap.Warnings {
-		s.cfg.Metrics.RecordWarning(ctx, w.WarningKind, w.Outcome)
+	if !s.cfg.DeferEmissionMetrics {
+		for kind, count := range countsByKind {
+			s.cfg.Metrics.RecordFactsEmitted(ctx, kind, count)
+		}
+		s.recordClaimOutcome(ctx, string(state), "", len(facts), warningCount, started)
 	}
-	s.cfg.Metrics.RecordRedaction(ctx, redactionCount)
-	s.recordClaimOutcome(ctx, string(state), "", len(facts), warningCount, started)
 
 	return sdk.Result{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
@@ -254,7 +266,7 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 func (s *ClaimedSource) recordClaimOutcome(ctx context.Context, outcome, failureClass string, factCount, warningCount int, started time.Time) {
 	elapsed := s.elapsedSince(started)
 	s.cfg.Metrics.RecordClaim(ctx, outcome, failureClass, elapsed)
-	logClaimOutcome(s.cfg.Logger, ctx, outcome, failureClass, factCount, warningCount, elapsed)
+	LogClaimOutcome(s.cfg.Logger, ctx, outcome, failureClass, factCount, warningCount, elapsed)
 }
 
 func (s *ClaimedSource) validateClaim(claim sdk.Claim) error {

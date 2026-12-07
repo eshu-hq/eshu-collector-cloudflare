@@ -84,6 +84,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	}
 	defer flushMetrics(stderr, reader, meterProvider)
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
+	started := time.Now().UTC()
 	var result sdk.Result
 	var outcomeDigest string
 	var err error
@@ -103,14 +104,17 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 		}
 	} else {
 		result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits, metrics, logger)
+			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits, metrics, logger, false)
 		}, limits)
 	}
 
+	prePagingSucceeded := err == nil
+	prePagingFinal := result.State == sdk.ResultTerminal || result.State == sdk.ResultRetryable
 	var page *collector.ResultPage
 	if err == nil {
 		result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
 	}
+	recordPostPagingTelemetry(context.Background(), metrics, logger, result, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
 	monitor.SetResource(limits)
 	if err != nil {
 		monitor.ObserveFailure(firstLine(err.Error()))
@@ -172,6 +176,50 @@ func logHealth(stderr io.Writer, health collector.Health, resource collector.Res
 		return
 	}
 	_, _ = fmt.Fprintf(stderr, "collector health: %s\n", line)
+}
+
+func recordPostPagingTelemetry(
+	ctx context.Context,
+	metrics cloudflare.MetricsRecorder,
+	logger *slog.Logger,
+	result sdk.Result,
+	continuation *collector.PageContinuation,
+	prePagingSucceeded bool,
+	prePagingFinal bool,
+	pagingErr error,
+	elapsed time.Duration,
+) {
+	if !prePagingSucceeded || prePagingFinal {
+		return
+	}
+	if pagingErr != nil {
+		metrics.RecordClaim(ctx, "terminal", "paging-error", elapsed)
+		cloudflare.LogClaimOutcome(logger, ctx, "terminal", "paging-error", 0, 0, elapsed)
+		return
+	}
+	if result.State == sdk.ResultTerminal {
+		cause := terminalCause(result)
+		metrics.RecordClaim(ctx, "terminal", cause, elapsed)
+		cloudflare.LogClaimOutcome(logger, ctx, "terminal", cause, 0, 0, elapsed)
+		return
+	}
+	countsByKind := make(map[string]int, 8)
+	for _, fact := range result.Facts {
+		countsByKind[fact.Kind]++
+	}
+	for kind, count := range countsByKind {
+		metrics.RecordFactsEmitted(ctx, kind, count)
+	}
+	isResume := continuation != nil && continuation.Cursor != ""
+	if isResume {
+		return
+	}
+	warningCount := 0
+	for _, st := range result.Statuses {
+		warningCount += st.WarningCount
+	}
+	metrics.RecordClaim(ctx, string(result.State), "", elapsed)
+	cloudflare.LogClaimOutcome(logger, ctx, string(result.State), "", len(result.Facts), warningCount, elapsed)
 }
 
 func demoClaim() sdk.Claim {

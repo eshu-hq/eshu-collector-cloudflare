@@ -56,7 +56,7 @@ Live mode is used when `config.source.input` is unset:
 - `config.zone_ids` (`[]string`, optional): Restrict collection to listed Cloudflare zone IDs.
 - `config.base_url` (string, optional): Override Cloudflare API base URL (defaults to `https://api.cloudflare.com/client/v4`).
 - `config.freshness.previousDigest` (string, optional): Prior content digest for unchanged detection.
-- `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim`, `maxPayloadBytes`, `claimTimeoutSeconds`, and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom).
+- `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim` (default `5000`), `maxPayloadBytes` (default `32768`), `claimTimeoutSeconds` (default `300`), and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom). The Eshu extension host caps one v1alpha3 claim at `DefaultMaxResultPages = 64` pages; `PaginateResult` fails closed with terminal `page-budget-exceeded` before emitting page 0 if the split exceeds 64 pages.
 
 ## Operator telemetry on `stderr`
 
@@ -64,7 +64,7 @@ The collector binary constructs an in-process OpenTelemetry SDK meter provider p
 
 - **Per-claim structured JSON logs:** `slog` JSON entries (`"msg":"cloudflare claim collected"`) recorded on every claim return path (complete, partial, unchanged, retryable, and terminal failures) with bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`.
 - **`collector health: {...}`:** JSON snapshot of collector health (`alive`, `last_digest`, `last_error`, `consecutive_failures`) and the effective clamped `resource` limits (including `max_page_bytes`, capped at `4128768`).
-- **`collector metrics: {...}`:** Compact JSON snapshot flushed from the OpenTelemetry SDK reader before process exit containing recorded `eshu_dp_cloudflare_*` instruments (`eshu_dp_cloudflare_claims_total`, `eshu_dp_cloudflare_facts_emitted_total`, `eshu_dp_cloudflare_warnings_total`, `eshu_dp_cloudflare_redactions_total`, and `eshu_dp_cloudflare_claim_duration_seconds`) with bounded enum attributes only.
+- **`collector metrics: {...}`:** Compact JSON snapshot flushed from the OpenTelemetry SDK reader before process exit containing recorded `eshu_dp_cloudflare_*` instruments (`eshu_dp_cloudflare_claims_total`, `eshu_dp_cloudflare_facts_emitted_total`, `eshu_dp_cloudflare_warnings_total`, `eshu_dp_cloudflare_redactions_total`, and `eshu_dp_cloudflare_claim_duration_seconds`) with bounded enum attributes only. On multi-page v1alpha3 claims, `facts_emitted_total` records each page's emitted slice (summing across all pages to the reassembled fact count) while per-generation counters (`claims_total`, `warnings_total`, `redactions_total`) record once on page 0.
 
 ## Helm configuration (`componentExtensionCollector`)
 
@@ -104,8 +104,8 @@ componentExtensionCollector:
         account_id: "<cloudflare-account-id>"
         account_name: "Production Edge"
         limits:
-          maxRecordsPerClaim: 10000
-          maxPayloadBytes: 262144
+          maxRecordsPerClaim: 5000
+          maxPayloadBytes: 32768
           claimTimeoutSeconds: 120
           maxPageBytes: 4128768
       grants:

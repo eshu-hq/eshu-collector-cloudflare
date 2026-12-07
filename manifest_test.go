@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eshu-hq/eshu-collector-cloudflare/grant"
 	"gopkg.in/yaml.v3"
 )
 
@@ -181,5 +182,22 @@ func TestManifestDeclaresCompatibleCore(t *testing.T) {
 	manifest := loadManifest(t)
 	if manifest.Spec.CompatibleCore == "" {
 		t.Fatal("spec.compatibleCore is empty")
+	}
+}
+
+// TestManifestLockstepWithGrantConstants verifies grant.ProducerID, grant.Version,
+// and grant.Scope stay in lockstep with manifest.yaml across releases.
+func TestManifestLockstepWithGrantConstants(t *testing.T) {
+	t.Parallel()
+
+	manifest := loadManifest(t)
+	if grant.ProducerID != manifest.Metadata.ID {
+		t.Fatalf("grant.ProducerID = %q, manifest metadata.id = %q", grant.ProducerID, manifest.Metadata.ID)
+	}
+	if grant.Version != manifest.Metadata.Version {
+		t.Fatalf("grant.Version = %q, manifest metadata.version = %q", grant.Version, manifest.Metadata.Version)
+	}
+	if len(manifest.Spec.CollectorKinds) != 1 || grant.Scope != manifest.Spec.CollectorKinds[0] {
+		t.Fatalf("grant.Scope = %q, manifest collectorKinds = %v", grant.Scope, manifest.Spec.CollectorKinds)
 	}
 }

@@ -5,6 +5,7 @@ package collector
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -295,5 +296,120 @@ func TestPaginateRejectsPayloadDriftBetweenPages(t *testing.T) {
 	_, _, err = PaginateResult(mutated, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: p0.Cursor}, pageBound)
 	if err == nil || !strings.Contains(err.Error(), "source moved") {
 		t.Fatalf("PaginateResult(payload drift) err = %v, want error containing %q", err, "source moved")
+	}
+}
+
+func TestPaginateRejectsExceedingHostMaxResultPages(t *testing.T) {
+	t.Parallel()
+
+	input := testPagingResult(sdk.ResultComplete, DefaultMaxResultPages+1)
+	factSize, err := FactWireBytes(input.Facts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One fact per page produces DefaultMaxResultPages+1 pages (> host cap 64).
+	res, page, err := PaginateResult(input, ProtocolVersionV1Alpha3, nil, int64(factSize+10))
+	if err != nil {
+		t.Fatalf("PaginateResult(exceed max pages) error = %v", err)
+	}
+	if page != nil || res.State != sdk.ResultTerminal {
+		t.Fatalf("exceed max pages result = (%v, %+v), want terminal/nil before page 0", res.State, page)
+	}
+	if len(res.Statuses) != 1 || res.Statuses[0].FailureClass != FailureClassPageBudgetExceeded {
+		t.Fatalf("exceed max pages statuses = %+v, want %s", res.Statuses, FailureClassPageBudgetExceeded)
+	}
+
+	// Crafted cursor pinning more than DefaultMaxResultPages fails closed.
+	sizes := make([]int, DefaultMaxResultPages+1)
+	for i := range sizes {
+		sizes[i] = 1
+	}
+	oversizedCursor, err := encodePageCursor(pageCursor{
+		Version:         pageCursorVersion,
+		NextPage:        1,
+		TotalFacts:      len(input.Facts),
+		GenerationID:    input.Generation.ID,
+		ObservedAtNanos: input.Generation.ObservedAt.UTC().UnixNano(),
+		Digest:          PageDigest(input.Facts),
+		PageSizes:       sizes,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: oversizedCursor}, int64(factSize+10)); err == nil {
+		t.Fatal("expected rejection for cursor exceeding DefaultMaxResultPages")
+	}
+}
+
+func TestPaginateDefaultBoundsFitWithinHostMaxResultPages(t *testing.T) {
+	t.Parallel()
+
+	defaults := DefaultResourceUse()
+	padSize := defaults.MaxPayloadBytes - 256
+	if padSize < 1 {
+		t.Fatalf("unexpected default MaxPayloadBytes %d", defaults.MaxPayloadBytes)
+	}
+	pad := strings.Repeat("a", padSize)
+	facts := make([]sdk.Fact, defaults.MaxRecordsPerClaim)
+	ts := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	for i := range facts {
+		facts[i] = sdk.Fact{
+			Kind:       "cloudflare_zone",
+			StableKey:  fmt.Sprintf("zone-%05d", i),
+			ObservedAt: ts,
+			Payload: map[string]any{
+				"account_id": "acct-scale",
+				"zone_id":    fmt.Sprintf("z-%05d", i),
+				"zone_name":  pad,
+			},
+		}
+	}
+	pages, err := SplitFacts(facts, int64(defaults.MaxPageBytes))
+	if err != nil {
+		t.Fatalf("SplitFacts(default worst-case bounds) error = %v", err)
+	}
+	if len(pages) > DefaultMaxResultPages {
+		t.Fatalf("default worst-case bounds (%d facts x %d payload bytes, %d page bytes) produced %d pages > host cap %d",
+			defaults.MaxRecordsPerClaim, defaults.MaxPayloadBytes, defaults.MaxPageBytes, len(pages), DefaultMaxResultPages)
+	}
+}
+
+func TestPaginateResumePinsFactObservedAtToGeneration(t *testing.T) {
+	t.Parallel()
+
+	t0 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	t1 := time.Date(2026, 4, 1, 15, 0, 0, 0, time.UTC)
+	first := testPagingResult(sdk.ResultComplete, 3)
+	first.Generation.ObservedAt = t0
+	for i := range first.Facts {
+		first.Facts[i].ObservedAt = t0
+	}
+	factSize, err := FactWireBytes(first.Facts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBound := int64(factSize + 10)
+	_, p0, err := PaginateResult(first, ProtocolVersionV1Alpha3, nil, pageBound)
+	if err != nil || p0 == nil || !p0.More {
+		t.Fatalf("page 0 = (%+v, %v), want multi-page start", p0, err)
+	}
+
+	// Simulate live re-collection 3 hours later with identical payloads.
+	recollected := testPagingResult(sdk.ResultComplete, 3)
+	recollected.Generation.ObservedAt = t1
+	for i := range recollected.Facts {
+		recollected.Facts[i].ObservedAt = t1
+	}
+	r1, p1, err := PaginateResult(recollected, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: p0.Cursor}, pageBound)
+	if err != nil || p1 == nil {
+		t.Fatalf("page 1 = (%+v, %v), want valid resume page", p1, err)
+	}
+	if !r1.Generation.ObservedAt.Equal(t0) {
+		t.Fatalf("page 1 generation observed_at = %v, want pinned %v", r1.Generation.ObservedAt, t0)
+	}
+	for i, fact := range r1.Facts {
+		if !fact.ObservedAt.Equal(t0) {
+			t.Fatalf("page 1 fact[%d].ObservedAt = %v, want pinned %v", i, fact.ObservedAt, t0)
+		}
 	}
 }

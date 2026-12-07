@@ -30,6 +30,9 @@ const (
 	PageEnvelopeHeadroomBytes = int64(64 * 1024)
 	// DefaultMaxPageBytes is DefaultStdoutLimitBytes minus PageEnvelopeHeadroomBytes.
 	DefaultMaxPageBytes = DefaultStdoutLimitBytes - PageEnvelopeHeadroomBytes
+	// DefaultMaxResultPages mirrors the Eshu extension host's v1alpha3 per-claim
+	// page reassembly cap (internal/collector/extensionhost.DefaultMaxResultPages).
+	DefaultMaxResultPages = 64
 )
 
 // ResultPage aliases the SDK v1alpha3 page continuation metadata.
@@ -162,6 +165,9 @@ func PaginateResult(result sdk.Result, protocol string, continuation *PageContin
 	if err != nil {
 		return pageBudgetExceeded(result), nil, nil
 	}
+	if len(pages) > DefaultMaxResultPages {
+		return pageBudgetExceeded(result), nil, nil
+	}
 	if paged := countPagedFacts(pages); paged != len(result.Facts) {
 		return sdk.Result{}, nil, fmt.Errorf("paging split holds %d facts, want %d", paged, len(result.Facts))
 	}
@@ -219,15 +225,16 @@ func emitResumePage(result sdk.Result, continuation *PageContinuation, maxPageBy
 		}
 		pinned += size
 	}
-	if len(cursor.PageSizes) == 0 || pinned != cursor.TotalFacts {
-		return sdk.Result{}, nil, fmt.Errorf("page cursor pins %d facts across %d pages, want %d", pinned, len(cursor.PageSizes), cursor.TotalFacts)
+	if len(cursor.PageSizes) == 0 || len(cursor.PageSizes) > DefaultMaxResultPages || pinned != cursor.TotalFacts {
+		return sdk.Result{}, nil, fmt.Errorf("page cursor pins %d facts across %d pages (max %d), want %d", pinned, len(cursor.PageSizes), DefaultMaxResultPages, cursor.TotalFacts)
 	}
 	if cursor.NextPage >= len(cursor.PageSizes) {
 		return sdk.Result{}, nil, fmt.Errorf("page cursor resumes at page %d of %d: source moved, retry the claim", cursor.NextPage, len(cursor.PageSizes))
 	}
+	pinnedAt := time.Unix(0, cursor.ObservedAtNanos).UTC()
 	result.Generation = sdk.Generation{
 		ID:              cursor.GenerationID,
-		ObservedAt:      time.Unix(0, cursor.ObservedAtNanos).UTC(),
+		ObservedAt:      pinnedAt,
 		FreshnessHint:   cursor.FreshnessHint,
 		TrustedDeletion: cursor.TrustedDeletion,
 	}
@@ -236,7 +243,13 @@ func emitResumePage(result sdk.Result, continuation *PageContinuation, maxPageBy
 	for _, size := range cursor.PageSizes[:index] {
 		offset += size
 	}
-	result.Facts = result.Facts[offset : offset+cursor.PageSizes[index]]
+	pageSlice := result.Facts[offset : offset+cursor.PageSizes[index]]
+	emitted := make([]sdk.Fact, len(pageSlice))
+	for i, fact := range pageSlice {
+		fact.ObservedAt = pinnedAt
+		emitted[i] = fact
+	}
+	result.Facts = emitted
 	var pageBytes int64
 	for _, fact := range result.Facts {
 		size, err := FactWireBytes(fact)

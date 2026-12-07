@@ -392,3 +392,29 @@ func TestReleaseWorkflowGateRejectsViolations(t *testing.T) {
 		}
 	}
 }
+
+func TestCIWorkflowEnforcesGosecFailOnFindings(t *testing.T) {
+	t.Parallel()
+
+	raw, err := os.ReadFile(".github/workflows/ci.yml")
+	if err != nil {
+		t.Fatalf("read .github/workflows/ci.yml: %v", err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			With map[string]any `yaml:"with"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatalf("parse ci.yml: %v", err)
+	}
+	goCI, ok := wf.Jobs["go-ci"]
+	if !ok {
+		t.Fatal("ci.yml missing go-ci job")
+	}
+	failOnFindings, ok := goCI.With["gosec-fail-on-findings"].(bool)
+	if !ok || !failOnFindings {
+		t.Fatalf("go-ci gosec-fail-on-findings = %#v, want boolean true so PR and push lanes fail on security findings",
+			goCI.With["gosec-fail-on-findings"])
+	}
+}

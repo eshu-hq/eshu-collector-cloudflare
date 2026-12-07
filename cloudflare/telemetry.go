@@ -141,7 +141,8 @@ func (m *OTELMetrics) RecordRedaction(ctx context.Context, count int) {
 	m.redactions.Add(ctx, int64(count))
 }
 
-func logClaimOutcome(logger *slog.Logger, ctx context.Context, outcome, failureClass string, factCount int, warningCount int, elapsed time.Duration) {
+// LogClaimOutcome emits one structured secret-free claim completion log line.
+func LogClaimOutcome(logger *slog.Logger, ctx context.Context, outcome, failureClass string, factCount int, warningCount int, elapsed time.Duration) {
 	if logger == nil {
 		return
 	}

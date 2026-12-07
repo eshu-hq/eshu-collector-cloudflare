@@ -20,11 +20,13 @@ type ResourceUse struct {
 	MaxPageBytes int `json:"max_page_bytes"`
 }
 
-// DefaultResourceUse returns the default bounded cost configuration.
+// DefaultResourceUse returns the default bounded cost configuration sized so
+// worst-case emission (5,000 facts x 32 KiB payload) fits well inside the
+// extension host's 64-page reassembly cap (DefaultMaxResultPages).
 func DefaultResourceUse() ResourceUse {
 	return ResourceUse{
 		MaxRecordsPerClaim:  5000,
-		MaxPayloadBytes:     65536,
+		MaxPayloadBytes:     32768,
 		ClaimTimeoutSeconds: 300,
 		MaxPageBytes:        int(DefaultMaxPageBytes),
 	}

@@ -164,8 +164,9 @@ func parseLiveStdioPlan(plan stdioPlan, config map[string]any, sourceURI string,
 }
 
 func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string) (string, bool), metrics cloudflare.MetricsRecorder, logger *slog.Logger) (sdk.Result, string, error) {
+	resumedPage := plan.continuation != nil && strings.TrimSpace(plan.continuation.Cursor) != ""
 	if !plan.liveMode {
-		return collectFilePlan(ctx, plan.inputPath, plan.sourceURI, plan.previousDigest, plan.claim, plan.limits, metrics, logger)
+		return collectFilePlan(ctx, plan.inputPath, plan.sourceURI, plan.previousDigest, plan.claim, plan.limits, metrics, logger, resumedPage)
 	}
 	var token string
 	if lookupEnv != nil {
@@ -191,17 +192,19 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 		return sdk.Result{}, "", err
 	}
 	source, err := cloudflare.NewClaimedSource(cloudflare.SourceConfig{
-		CollectorInstanceID: plan.claim.InstanceID,
-		AccountID:           plan.accountID,
-		AccountName:         plan.accountName,
-		ZoneIDs:             plan.zoneIDs,
-		SourceURI:           plan.sourceURI,
-		PreviousDigest:      plan.previousDigest,
-		Provider:            client,
-		RedactionKey:        key,
-		Limits:              plan.limits,
-		Metrics:             metrics,
-		Logger:              logger,
+		CollectorInstanceID:  plan.claim.InstanceID,
+		AccountID:            plan.accountID,
+		AccountName:          plan.accountName,
+		ZoneIDs:              plan.zoneIDs,
+		SourceURI:            plan.sourceURI,
+		PreviousDigest:       plan.previousDigest,
+		Provider:             client,
+		RedactionKey:         key,
+		Limits:               plan.limits,
+		Metrics:              metrics,
+		Logger:               logger,
+		DeferEmissionMetrics: true,
+		ResumedPage:          resumedPage,
 	})
 	if err != nil {
 		return sdk.Result{}, "", err
@@ -216,7 +219,7 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 	return res, digest, nil
 }
 
-func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest string, claim sdk.Claim, limits collector.ResourceUse, metrics cloudflare.MetricsRecorder, logger *slog.Logger) (sdk.Result, string, error) {
+func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest string, claim sdk.Claim, limits collector.ResourceUse, metrics cloudflare.MetricsRecorder, logger *slog.Logger, resumedPage bool) (sdk.Result, string, error) {
 	cleanPath := filepath.Clean(inputPath)
 	root, err := os.OpenRoot(filepath.Dir(cleanPath))
 	if err != nil {
@@ -241,15 +244,17 @@ func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest s
 		return sdk.Result{}, "", err
 	}
 	source, err := cloudflare.NewClaimedSource(cloudflare.SourceConfig{
-		CollectorInstanceID: claim.InstanceID,
-		AccountID:           provider.AccountID(),
-		SourceURI:           sourceURI,
-		PreviousDigest:      previousDigest,
-		Provider:            provider,
-		RedactionKey:        key,
-		Limits:              limits,
-		Metrics:             metrics,
-		Logger:              logger,
+		CollectorInstanceID:  claim.InstanceID,
+		AccountID:            provider.AccountID(),
+		SourceURI:            sourceURI,
+		PreviousDigest:       previousDigest,
+		Provider:             provider,
+		RedactionKey:         key,
+		Limits:               limits,
+		Metrics:              metrics,
+		Logger:               logger,
+		DeferEmissionMetrics: true,
+		ResumedPage:          resumedPage,
 	})
 	if err != nil {
 		return sdk.Result{}, "", err

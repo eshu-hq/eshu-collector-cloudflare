@@ -108,7 +108,7 @@ jobs:
       run-boundary: false
       run-govulncheck: ${{ github.event_name != 'pull_request' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.workflow == 'true' }}
       run-gosec: ${{ github.event_name != 'pull_request' || needs.changes.outputs.go == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.misc == 'true' || needs.changes.outputs.workflow == 'true' }}
-      gosec-fail-on-findings: ${{ github.event_name == 'schedule' }}
+      gosec-fail-on-findings: true
       run-actionlint: ${{ github.event_name != 'pull_request' || needs.changes.outputs.workflow == 'true' }}
       gosec-version: v2.30.0
 

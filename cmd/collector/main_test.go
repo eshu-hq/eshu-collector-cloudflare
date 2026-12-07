@@ -360,3 +360,100 @@ func TestRunClampsMaxPageBytesAtCommandBoundary(t *testing.T) {
 		t.Fatalf("stdio health resource.max_page_bytes = %v, want %d", sResource["max_page_bytes"], collector.DefaultMaxPageBytes)
 	}
 }
+
+func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) {
+	t.Parallel()
+
+	fixture := filepath.Join("..", "..", "testdata", "complete.json")
+	var continuation *collector.PageContinuation
+	var reassembled []sdk.Fact
+	var totalFactsMetric int64
+	var totalClaimsMetric int64
+	var totalRedactionsMetric int64
+	pages := 0
+
+	for {
+		req := sdkRequest{
+			ProtocolVersion: collector.ProtocolVersionV1Alpha3,
+			Claim:           demoClaim(),
+			Continuation:    continuation,
+			Config: map[string]any{
+				"source": map[string]any{"input": fixture},
+				"limits": map[string]any{"maxPageBytes": float64(3500)},
+			},
+		}
+		var stdin, stdout, stderr bytes.Buffer
+		if err := json.NewEncoder(&stdin).Encode(req); err != nil {
+			t.Fatal(err)
+		}
+		if err := run([]string{"--sdk-stdio"}, &stdin, &stdout, &stderr, nil); err != nil {
+			t.Fatalf("page %d run(--sdk-stdio) error = %v\nstderr=%s", pages, err, stderr.String())
+		}
+		var res stdioPagedResult
+		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+			t.Fatalf("page %d decode error = %v", pages, err)
+		}
+		if res.Page == nil {
+			t.Fatalf("page %d missing page envelope", pages)
+		}
+		reassembled = append(reassembled, res.Facts...)
+		pages++
+
+		emitted := stderrMetrics(t, stderr.String())
+		for _, m := range emitted.Metrics {
+			for _, pt := range m.Points {
+				if pt.Value == nil {
+					continue
+				}
+				switch m.Name {
+				case "eshu_dp_cloudflare_facts_emitted_total":
+					totalFactsMetric += *pt.Value
+				case "eshu_dp_cloudflare_claims_total":
+					totalClaimsMetric += *pt.Value
+				case "eshu_dp_cloudflare_redactions_total":
+					totalRedactionsMetric += *pt.Value
+				}
+			}
+		}
+		if !res.Page.More {
+			break
+		}
+		continuation = &collector.PageContinuation{Cursor: res.Page.Cursor}
+		if pages > 10 {
+			t.Fatal("exceeded expected page bound")
+		}
+	}
+
+	if pages < 2 {
+		t.Fatalf("expected multi-page run, got %d page(s)", pages)
+	}
+	if totalFactsMetric != int64(len(reassembled)) {
+		t.Fatalf("summed facts_emitted_total = %d across %d pages, want exact reassembled count %d",
+			totalFactsMetric, pages, len(reassembled))
+	}
+	if totalClaimsMetric != 1 {
+		t.Fatalf("summed claims_total = %d across %d pages, want 1", totalClaimsMetric, pages)
+	}
+	if totalRedactionsMetric == 0 {
+		t.Fatal("summed redactions_total = 0, want > 0 from complete.json fixture")
+	}
+	// Compare against single-page redactions count to prove redactions are not multiplied by page count.
+	var singleOut, singleErr bytes.Buffer
+	if err := run([]string{"--input", fixture}, strings.NewReader(""), &singleOut, &singleErr, nil); err != nil {
+		t.Fatalf("single-page run error = %v", err)
+	}
+	var singleRedactions int64
+	for _, m := range stderrMetrics(t, singleErr.String()).Metrics {
+		if m.Name == "eshu_dp_cloudflare_redactions_total" {
+			for _, pt := range m.Points {
+				if pt.Value != nil {
+					singleRedactions += *pt.Value
+				}
+			}
+		}
+	}
+	if totalRedactionsMetric != singleRedactions {
+		t.Fatalf("paged redactions_total = %d across %d pages, want single-generation count %d",
+			totalRedactionsMetric, pages, singleRedactions)
+	}
+}
