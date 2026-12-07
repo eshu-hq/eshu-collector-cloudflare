@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+// Command collector runs the standalone Cloudflare edge collector satellite.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	collector "github.com/eshu-hq/eshu-collector-cloudflare"
+	sdk "github.com/eshu-hq/eshu-sdk/collector"
+)
+
+const (
+	apiTokenEnv     = "CLOUDFLARE_API_TOKEN" // #nosec G101 -- env var name, not credential
+	redactionKeyEnv = "ESHU_CLOUDFLARE_REDACTION_KEY"
+)
+
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv); err != nil {
+		fmt.Fprintf(os.Stderr, "collector: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool)) error {
+	if len(args) > 0 && args[0] == "seed" {
+		var getenv func(string) string
+		if lookupEnv != nil {
+			getenv = func(k string) string {
+				v, _ := lookupEnv(k)
+				return v
+			}
+		}
+		return runSeed(args[1:], stdout, getenv)
+	}
+	flags := flag.NewFlagSet("collector", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	inputPath := flags.String("input", "testdata/complete.json", "Cloudflare fixture JSON input file")
+	sourceURI := flags.String("source-uri", "https://example.invalid/source/cloudflare", "credential-free source URI")
+	previousDigest := flags.String("previous-digest", "", "previous report digest for unchanged detection")
+	maxRecords := flags.Int("max-records", 0, "max records per claim (0 selects the default bound)")
+	maxPayloadBytes := flags.Int("max-payload-bytes", 0, "max payload bytes per fact (0 selects the default bound)")
+	claimTimeoutSeconds := flags.Int("claim-timeout-seconds", 0, "claim timeout in seconds (0 selects the default bound)")
+	maxPageBytes := flags.Int("max-page-bytes", 0, "max result page bytes on v1alpha3 output (0 selects the default bound)")
+	sdkStdio := flags.Bool("sdk-stdio", false, "read one collector SDK host request from stdin")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if *maxRecords < 0 || *maxPayloadBytes < 0 || *claimTimeoutSeconds < 0 || *maxPageBytes < 0 {
+		return fmt.Errorf("limits must be non-negative (0 selects defaults)")
+	}
+	limits := collector.DefaultResourceUse()
+	if *maxRecords > 0 {
+		limits.MaxRecordsPerClaim = *maxRecords
+	}
+	if *maxPayloadBytes > 0 {
+		limits.MaxPayloadBytes = *maxPayloadBytes
+	}
+	if *claimTimeoutSeconds > 0 {
+		limits.ClaimTimeoutSeconds = *claimTimeoutSeconds
+	}
+	if *maxPageBytes > 0 {
+		limits.MaxPageBytes = *maxPageBytes
+	}
+
+	monitor := collector.NewMonitor()
+	var result sdk.Result
+	var outcomeDigest string
+	var err error
+	emitProtocol := sdk.ProtocolVersionV1Alpha1
+	var emitContinuation *collector.PageContinuation
+	if *sdkStdio {
+		var plan stdioPlan
+		plan, err = parseSDKStdio(stdin)
+		if err == nil {
+			limits = plan.limits
+			emitProtocol = plan.protocol
+			emitContinuation = plan.continuation
+			result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+				return collectStdioPlan(ctx, plan, lookupEnv)
+			}, limits)
+		}
+	} else {
+		result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits)
+		}, limits)
+	}
+
+	var page *collector.ResultPage
+	if err == nil {
+		result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
+	}
+	monitor.SetResource(limits)
+	if err != nil {
+		monitor.ObserveFailure(firstLine(err.Error()))
+		health, resource := monitor.Snapshot()
+		logHealth(stderr, health, resource)
+		return err
+	}
+
+	digest := healthDigest(outcomeDigest, result, page)
+	switch result.State {
+	case sdk.ResultTerminal:
+		monitor.ObserveFailure(terminalCause(result))
+	case sdk.ResultRetryable:
+		monitor.ObserveRetry(terminalCause(result))
+	default:
+		if digest != "" {
+			monitor.ObserveSuccess(digest, time.Now().UTC())
+		}
+	}
+	health, resource := monitor.Snapshot()
+	logHealth(stderr, health, resource)
+
+	encoder := json.NewEncoder(stdout)
+	encoder.SetIndent("", "  ")
+	if page != nil {
+		return encoder.Encode(collector.PagedResult{Result: result, Page: page})
+	}
+	return encoder.Encode(result)
+}
+
+func runCollectWithTimeout(work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
+	timeout := time.Duration(limits.ClaimTimeoutSeconds) * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	type outcome struct {
+		result sdk.Result
+		digest string
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, dig, err := work(ctx)
+		done <- outcome{result: res, digest: dig, err: err}
+	}()
+	select {
+	case finished := <-done:
+		return finished.result, finished.digest, finished.err
+	case <-ctx.Done():
+		return sdk.Result{}, "", fmt.Errorf("claim wall-time bound of %d seconds exceeded", limits.ClaimTimeoutSeconds)
+	}
+}
+
+func logHealth(stderr io.Writer, health collector.Health, resource collector.ResourceUse) {
+	line, err := json.Marshal(map[string]any{"health": health, "resource": resource})
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "collector health: %s\n", line)
+}
+
+func demoClaim() sdk.Claim {
+	now := time.Now().UTC()
+	return sdk.Claim{
+		ComponentID:   collector.ComponentID,
+		InstanceID:    "cloudflare-primary",
+		CollectorKind: collector.CollectorKind,
+		SourceSystem:  collector.SourceSystem,
+		Scope:         sdk.Scope{ID: "cloudflare:account:acct-example-001", Kind: "cloudflare_account"},
+		SourceRunID:   "run-1",
+		GenerationID:  "generation-1",
+		WorkItemID:    "work-1",
+		FencingToken:  "1",
+		Attempt:       1,
+		Deadline:      now.Add(time.Hour),
+		ConfigHandle:  "component-config:cloudflare",
+	}
+}

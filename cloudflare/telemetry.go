@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+package cloudflare
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+)
+
+const instrumentationName = "github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
+
+// MetricsRecorder records bounded-label operator telemetry for Cloudflare claims.
+// All attribute values are bounded enums (fact kind, warning kind, failure class,
+// outcome), never account IDs, zone names, URLs, or credentials.
+type MetricsRecorder interface {
+	RecordClaim(ctx context.Context, outcome, failureClass string, elapsed time.Duration)
+	RecordFactsEmitted(ctx context.Context, factKind string, count int)
+	RecordWarning(ctx context.Context, warningKind, outcome string)
+	RecordRedaction(ctx context.Context, count int)
+}
+
+type noopMetricsRecorder struct{}
+
+func (noopMetricsRecorder) RecordClaim(context.Context, string, string, time.Duration) {}
+func (noopMetricsRecorder) RecordFactsEmitted(context.Context, string, int)            {}
+func (noopMetricsRecorder) RecordWarning(context.Context, string, string)              {}
+func (noopMetricsRecorder) RecordRedaction(context.Context, int)                       {}
+
+// DiscardMetrics returns a no-op MetricsRecorder.
+func DiscardMetrics() MetricsRecorder {
+	return noopMetricsRecorder{}
+}
+
+// OTELMetrics records bounded OpenTelemetry instruments under eshu_dp_cloudflare_.
+type OTELMetrics struct {
+	claimsTotal    metric.Int64Counter
+	factsTotal     metric.Int64Counter
+	warningsTotal  metric.Int64Counter
+	redactions     metric.Int64Counter
+	claimDurationS metric.Float64Histogram
+}
+
+// NewOTELMetrics registers bounded Cloudflare collector metrics on provider.
+// When provider is nil, otel.GetMeterProvider() is used.
+func NewOTELMetrics(provider metric.MeterProvider) (*OTELMetrics, error) {
+	if provider == nil {
+		provider = otel.GetMeterProvider()
+	}
+	meter := provider.Meter(instrumentationName)
+	claimsTotal, err := meter.Int64Counter(
+		"eshu_dp_cloudflare_claims_total",
+		metric.WithDescription("Total Cloudflare claims processed by outcome and failure class"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create claims_total metric: %w", err)
+	}
+	factsTotal, err := meter.Int64Counter(
+		"eshu_dp_cloudflare_facts_emitted_total",
+		metric.WithDescription("Total Cloudflare facts emitted by fact kind"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create facts_emitted_total metric: %w", err)
+	}
+	warningsTotal, err := meter.Int64Counter(
+		"eshu_dp_cloudflare_warnings_total",
+		metric.WithDescription("Total Cloudflare partial collection warnings by kind and outcome"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create warnings_total metric: %w", err)
+	}
+	redactions, err := meter.Int64Counter(
+		"eshu_dp_cloudflare_redactions_total",
+		metric.WithDescription("Total sensitive fields redacted or fingerprinted prior to emission"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create redactions_total metric: %w", err)
+	}
+	claimDurationS, err := meter.Float64Histogram(
+		"eshu_dp_cloudflare_claim_duration_seconds",
+		metric.WithDescription("Cloudflare claim collection duration in seconds"),
+		metric.WithUnit("s"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create claim_duration_seconds metric: %w", err)
+	}
+	return &OTELMetrics{
+		claimsTotal:    claimsTotal,
+		factsTotal:     factsTotal,
+		warningsTotal:  warningsTotal,
+		redactions:     redactions,
+		claimDurationS: claimDurationS,
+	}, nil
+}
+
+// RecordClaim increments claim counter and observes claim duration with bounded labels.
+func (m *OTELMetrics) RecordClaim(ctx context.Context, outcome, failureClass string, elapsed time.Duration) {
+	if m == nil {
+		return
+	}
+	attrs := metric.WithAttributes(
+		attribute.String("outcome", outcome),
+		attribute.String("failure_class", failureClass),
+	)
+	m.claimsTotal.Add(ctx, 1, attrs)
+	if elapsed >= 0 {
+		m.claimDurationS.Record(ctx, elapsed.Seconds(), metric.WithAttributes(attribute.String("outcome", outcome)))
+	}
+}
+
+// RecordFactsEmitted increments fact emission counter by fact kind.
+func (m *OTELMetrics) RecordFactsEmitted(ctx context.Context, factKind string, count int) {
+	if m == nil || count <= 0 {
+		return
+	}
+	m.factsTotal.Add(ctx, int64(count), metric.WithAttributes(attribute.String("fact_kind", factKind)))
+}
+
+// RecordWarning increments partial warning counter by warning kind and outcome.
+func (m *OTELMetrics) RecordWarning(ctx context.Context, warningKind, outcome string) {
+	if m == nil {
+		return
+	}
+	m.warningsTotal.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("warning_kind", warningKind),
+		attribute.String("outcome", outcome),
+	))
+}
+
+// RecordRedaction increments the redaction counter.
+func (m *OTELMetrics) RecordRedaction(ctx context.Context, count int) {
+	if m == nil || count <= 0 {
+		return
+	}
+	m.redactions.Add(ctx, int64(count))
+}
+
+func logClaimOutcome(logger *slog.Logger, ctx context.Context, outcome string, factCount int, warningCount int, elapsed time.Duration) {
+	if logger == nil {
+		return
+	}
+	logger.InfoContext(
+		ctx,
+		"cloudflare claim collected",
+		slog.String("outcome", outcome),
+		slog.Int("fact_count", factCount),
+		slog.Int("warning_count", warningCount),
+		slog.Int64("duration_ms", elapsed.Milliseconds()),
+	)
+}

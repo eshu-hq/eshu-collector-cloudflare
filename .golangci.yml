@@ -1,0 +1,23 @@
+# Org lint set for eshu-hq collector repos: govet, staticcheck,
+# ineffassign, unused, errcheck; formatter gofumpt. Pinned to the
+# same golangci-lint version Eshu uses (v2.12.2). No exclusions.
+#
+# Do NOT add a gosimple entry here — golangci-lint v2 has no such linter;
+# its S-series checks run inside staticcheck.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - errcheck
+
+formatters:
+  enable:
+    - gofumpt
+
+run:
+  timeout: 10m

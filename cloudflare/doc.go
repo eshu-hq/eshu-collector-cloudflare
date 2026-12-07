@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2025-2026 eshu-hq
+
+// Package cloudflare implements the read-only Cloudflare REST API v4 client,
+// fixture loader, keyed redaction boundary, deterministic generation accumulator,
+// telemetry instruments, and claim-driven source for collector-cloudflare.
+//
+// All payloads are encoded through github.com/eshu-hq/eshu-sdk/factschema
+// (EncodeCloudflare*). Raw API tokens, raw WAF/edge rule expressions, raw
+// modified HTTP header values, sensitive DNS TXT values, and Logpush credentials
+// or log payloads are never persisted in emitted facts or operator logs.
+package cloudflare
