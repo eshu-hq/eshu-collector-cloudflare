@@ -152,6 +152,7 @@ jobs:
       - name: File tracking issue on scheduled findings
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           title='weekly sweep findings (govulncheck/gosec)'
           num=$(gh issue list --search "$title in:title" --state open --json number --jq '.[0].number // empty')

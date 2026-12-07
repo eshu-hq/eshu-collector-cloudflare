@@ -54,7 +54,7 @@ func (e *endpointDegradedError) Error() string {
 }
 
 func (e *endpointDegradedError) toWarning(accountID string, zoneID *string) WarningObservation {
-	status := int32(e.status) // #nosec G115 -- HTTP status 100..599
+	status := clampInt32(e.status)
 	retryable := false
 	ep := e.endpoint
 	reason := e.reason

@@ -78,9 +78,9 @@ func (c *Client) buildZoneWithSettings(ctx context.Context, accountID string, z 
 		path string
 		set  func(json.RawMessage)
 	}{
-		{"get_zone_ssl_setting", "/zones/" + z.ID + "/settings/ssl", func(v json.RawMessage) { obs.TLSMode = strPtrIfNonEmpty(decodeSettingString(v)) }},
-		{"get_zone_min_tls_setting", "/zones/" + z.ID + "/settings/min_tls_version", func(v json.RawMessage) { obs.MinTLSVersion = strPtrIfNonEmpty(decodeSettingString(v)) }},
-		{"get_zone_https_setting", "/zones/" + z.ID + "/settings/always_use_https", func(v json.RawMessage) { obs.AlwaysUseHTTPS = decodeSettingBool(v) }},
+		{"get_zone_ssl_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/ssl", func(v json.RawMessage) { obs.TLSMode = strPtrIfNonEmpty(decodeSettingString(v)) }},
+		{"get_zone_min_tls_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/min_tls_version", func(v json.RawMessage) { obs.MinTLSVersion = strPtrIfNonEmpty(decodeSettingString(v)) }},
+		{"get_zone_https_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/always_use_https", func(v json.RawMessage) { obs.AlwaysUseHTTPS = decodeSettingBool(v) }},
 	} {
 		var res apiZoneSetting
 		if err := c.getObject(ctx, setting.op, setting.path, &res); err != nil {
@@ -96,7 +96,7 @@ func (c *Client) buildZoneWithSettings(ctx context.Context, accountID string, z 
 
 func (c *Client) collectZoneDNS(ctx context.Context, accountID, zoneID, zoneName string, key redact.Key, snap *AccountSnapshot) error {
 	zid := zoneID
-	records, truncated, err := getPaginatedList[apiDNSRecord](c, ctx, "list_dns_records", "/zones/"+zoneID+"/dns_records", nil, accountID, &zid, snap)
+	records, truncated, err := getPaginatedList[apiDNSRecord](c, ctx, "list_dns_records", "/zones/"+url.PathEscape(zoneID)+"/dns_records", nil, accountID, &zid, snap)
 	if err != nil {
 		return handleDegradedError(accountID, &zid, snap, err)
 	}
@@ -126,7 +126,7 @@ func (c *Client) collectZoneDNS(ctx context.Context, accountID, zoneID, zoneName
 
 func (c *Client) collectZoneRulesets(ctx context.Context, accountID, zoneID, zoneName string, key redact.Key, snap *AccountSnapshot) error {
 	zid := zoneID
-	summaries, truncated, err := getPaginatedList[apiRulesetSummary](c, ctx, "list_zone_rulesets", "/zones/"+zoneID+"/rulesets", nil, accountID, &zid, snap)
+	summaries, truncated, err := getPaginatedList[apiRulesetSummary](c, ctx, "list_zone_rulesets", "/zones/"+url.PathEscape(zoneID)+"/rulesets", nil, accountID, &zid, snap)
 	if err != nil {
 		return handleDegradedError(accountID, &zid, snap, err)
 	}
@@ -140,7 +140,7 @@ func (c *Client) collectZoneRulesets(ctx context.Context, accountID, zoneID, zon
 			continue
 		}
 		var detail apiRulesetDetail
-		if err := c.getObject(ctx, "get_zone_ruleset", "/zones/"+zoneID+"/rulesets/"+rs.ID, &detail); err != nil {
+		if err := c.getObject(ctx, "get_zone_ruleset", "/zones/"+url.PathEscape(zoneID)+"/rulesets/"+url.PathEscape(rs.ID), &detail); err != nil {
 			if derr := handleDegradedError(accountID, &zid, snap, err); derr != nil {
 				return derr
 			}
@@ -177,7 +177,7 @@ func (c *Client) collectZoneRulesets(ctx context.Context, accountID, zoneID, zon
 
 func (c *Client) collectZonePageRules(ctx context.Context, accountID, zoneID, zoneName string, key redact.Key, snap *AccountSnapshot) error {
 	zid := zoneID
-	rules, truncated, err := getPaginatedList[apiPageRule](c, ctx, "list_zone_pagerules", "/zones/"+zoneID+"/pagerules", nil, accountID, &zid, snap)
+	rules, truncated, err := getPaginatedList[apiPageRule](c, ctx, "list_zone_pagerules", "/zones/"+url.PathEscape(zoneID)+"/pagerules", nil, accountID, &zid, snap)
 	if err != nil {
 		return handleDegradedError(accountID, &zid, snap, err)
 	}
@@ -196,7 +196,7 @@ func (c *Client) collectZonePageRules(ctx context.Context, accountID, zoneID, zo
 
 func (c *Client) collectZoneLogpush(ctx context.Context, accountID, zoneID, zoneName string, key redact.Key, snap *AccountSnapshot) error {
 	zid := zoneID
-	jobs, truncated, err := getPaginatedList[apiLogpushJob](c, ctx, "list_zone_logpush_jobs", "/zones/"+zoneID+"/logpush/jobs", nil, accountID, &zid, snap)
+	jobs, truncated, err := getPaginatedList[apiLogpushJob](c, ctx, "list_zone_logpush_jobs", "/zones/"+url.PathEscape(zoneID)+"/logpush/jobs", nil, accountID, &zid, snap)
 	if err != nil {
 		return handleDegradedError(accountID, &zid, snap, err)
 	}

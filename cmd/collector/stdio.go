@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -179,8 +181,9 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 		return sdk.Result{}, "", err
 	}
 	client, err := cloudflare.NewClient(cloudflare.ClientConfig{
-		BaseURL: plan.baseURL,
-		Token:   token,
+		BaseURL:    plan.baseURL,
+		Token:      token,
+		MaxRecords: clientMaxRecordsForLimits(plan.limits),
 	})
 	if err != nil {
 		return sdk.Result{}, "", err
@@ -278,15 +281,63 @@ func normalizeClaimDefaults(claim sdk.Claim) sdk.Claim {
 	return claim
 }
 
+const maxConfigWalkDepth = 32
+
+func clientMaxRecordsForLimits(limits collector.ResourceUse) int {
+	if limits.MaxRecordsPerClaim <= 0 {
+		return 0
+	}
+	if limits.MaxRecordsPerClaim == math.MaxInt {
+		return math.MaxInt
+	}
+	return limits.MaxRecordsPerClaim + 1
+}
+
 func rejectEmbeddedConfigSecrets(config map[string]any) error {
-	for k := range config {
-		lower := strings.ToLower(strings.TrimSpace(k))
-		switch lower {
-		case "api_token", "token", "api_key", "secret", "password", "redaction_key":
-			return fmt.Errorf("config must not embed credential key %q; pass credentials via environment", k)
+	return walkConfigSecrets(config, "", 0)
+}
+
+func walkConfigSecrets(value any, path string, depth int) error {
+	if depth > maxConfigWalkDepth {
+		return fmt.Errorf("config nesting depth exceeds %d", maxConfigWalkDepth)
+	}
+	switch node := value.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(node))
+		for k := range node {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			childPath := k
+			if path != "" {
+				childPath = path + "." + k
+			}
+			if isForbiddenConfigSecretKey(k) {
+				return fmt.Errorf("config must not embed credential key %q; pass credentials via environment", childPath)
+			}
+			if err := walkConfigSecrets(node[k], childPath, depth+1); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for i, elem := range node {
+			childPath := fmt.Sprintf("%s[%d]", path, i)
+			if err := walkConfigSecrets(elem, childPath, depth+1); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func isForbiddenConfigSecretKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "api_token", "token", "api_key", "secret", "password", "redaction_key":
+		return true
+	default:
+		return false
+	}
 }
 
 func nestedOptionalString(config map[string]any, keys ...string) (string, bool, error) {

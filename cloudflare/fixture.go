@@ -330,7 +330,7 @@ func buildFixtureWAFRuleset(accountID, zoneID, zoneName string, rs FixtureWAFRul
 			ExpressionFingerprint: strPtrIfNonEmpty(fp),
 		})
 	}
-	ruleCount := int32(len(rs.Rules)) // #nosec G115 -- bounded fixture size
+	ruleCount := clampInt32(len(rs.Rules))
 	return WAFRulesetObservation{
 		AccountID:          accountID,
 		RulesetID:          rs.ID,

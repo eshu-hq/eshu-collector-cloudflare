@@ -4,6 +4,7 @@
 package cloudflare
 
 import (
+	"math"
 	"sort"
 	"strings"
 
@@ -187,4 +188,14 @@ func nonEmptyCountMap(m map[string]int32) map[string]int32 {
 		return nil
 	}
 	return m
+}
+
+func clampInt32(n int) int32 {
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n)
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -361,5 +362,78 @@ func TestClientTruncationAndValidationErrors(t *testing.T) {
 	}
 	if _, err := NewClient(ClientConfig{BaseURL: "https://user:pass@api.cloudflare.com", Token: "x"}); err == nil {
 		t.Fatal("NewClient(credentialed URL) = nil, want error")
+	}
+}
+
+func TestClientEscapesPathIdentifiers(t *testing.T) {
+	t.Parallel()
+
+	var seenPaths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPaths = append(seenPaths, r.URL.Path)
+		switch r.URL.Path {
+		case "/zones":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "z/1", "name": "example.com", "status": "active",
+					"account": map[string]any{"id": "acct/1"},
+				}},
+			})
+		case "/zones/z%2F1/rulesets":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "rs/1", "name": "Custom", "kind": "zone", "phase": "http_request_firewall_custom",
+				}},
+			})
+		case "/accounts/acct%2F1/cfd_tunnel":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "tun/1", "name": "t", "status": "healthy",
+				}},
+			})
+		default:
+			if strings.Contains(r.URL.Path, "/settings/") || strings.HasSuffix(r.URL.Path, "/configurations") || strings.Contains(r.URL.Path, "/rulesets/") {
+				writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{}})
+				return
+			}
+			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
+		}
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CollectAccount(context.Background(), CollectAccountRequest{
+		AccountID:    "acct/1",
+		RedactionKey: testRedactionKey(t),
+	}); err != nil {
+		t.Fatalf("CollectAccount() error = %v", err)
+	}
+
+	wantSubstrings := []string{
+		"/zones/z%2F1/settings/ssl",
+		"/zones/z%2F1/dns_records",
+		"/zones/z%2F1/rulesets/rs%2F1",
+		"/accounts/acct%2F1/cfd_tunnel/tun%2F1/configurations",
+		"/accounts/acct%2F1/access/apps",
+		"/accounts/acct%2F1/logpush/jobs",
+	}
+	joined := strings.Join(seenPaths, "\n")
+	for _, want := range wantSubstrings {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected escaped request path %q; seen:\n%s", want, joined)
+		}
+	}
+
+	if got := clampInt32(math.MaxInt32 + 10); got != math.MaxInt32 {
+		t.Fatalf("clampInt32(overflow) = %d, want %d", got, math.MaxInt32)
+	}
+	if got := clampInt32(math.MinInt32 - 10); got != math.MinInt32 {
+		t.Fatalf("clampInt32(underflow) = %d, want %d", got, math.MinInt32)
 	}
 }

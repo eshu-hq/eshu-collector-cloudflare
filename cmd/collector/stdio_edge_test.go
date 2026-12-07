@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,5 +210,183 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 	}
 	if _, err := stampImage([]byte("apiVersion: eshu.dev/v1alpha1\n"), "ghcr.io/eshu-hq/c@sha256:"+strings.Repeat("a", 64)); err == nil {
 		t.Fatal("stampImage without image line succeeded")
+	}
+}
+
+func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
+	t.Parallel()
+
+	const totalDNSRecords = 5002
+	dnsRecords := make([]map[string]any, totalDNSRecords)
+	for i := range totalDNSRecords {
+		dnsRecords[i] = map[string]any{
+			"id":        fmt.Sprintf("rec-%05d", i),
+			"name":      fmt.Sprintf("h%d.example.com", i),
+			"type":      "A",
+			"proxied":   false,
+			"proxiable": true,
+			"content":   "198.51.100.1",
+			"ttl":       300,
+		}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/zones":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-limit"}}},
+			})
+		case "/zones/z-1/settings/ssl", "/zones/z-1/settings/min_tls_version", "/zones/z-1/settings/always_use_https":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{"id": "s", "value": "strict"}})
+		case "/zones/z-1/dns_records":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"result":  dnsRecords,
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": []any{}})
+		}
+	}))
+	defer srv.Close()
+
+	liveEnv := func(k string) (string, bool) {
+		switch k {
+		case apiTokenEnv:
+			return "cf-tok", true
+		case redactionKeyEnv:
+			return "rk-material", true
+		default:
+			return "", false
+		}
+	}
+
+	// Raised maxRecordsPerClaim (above DefaultMaxRecords=5000) collects all 5002 DNS records + 1 zone without truncation.
+	raisedReq, _ := json.Marshal(sdkRequest{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           demoClaim(),
+		Config: map[string]any{
+			"account_id": "acct-limit",
+			"base_url":   srv.URL,
+			"limits":     map[string]any{"maxRecordsPerClaim": 5010},
+		},
+	})
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(raisedReq), &stdout, &stderr, liveEnv); err != nil {
+		t.Fatalf("run(raised maxRecordsPerClaim) error = %v\nstderr=%s", err, stderr.String())
+	}
+	var raisedRes sdk.Result
+	if err := json.Unmarshal(stdout.Bytes(), &raisedRes); err != nil {
+		t.Fatalf("decode raised result: %v", err)
+	}
+	if raisedRes.State != sdk.ResultComplete || len(raisedRes.Facts) != totalDNSRecords+1 {
+		t.Fatalf("raised limit state=%s facts=%d, want complete/%d", raisedRes.State, len(raisedRes.Facts), totalDNSRecords+1)
+	}
+
+	// Small maxRecordsPerClaim still triggers fact-budget-exceeded via ClaimedSource.
+	tightReq, _ := json.Marshal(sdkRequest{
+		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+		Claim:           demoClaim(),
+		Config: map[string]any{
+			"account_id": "acct-limit",
+			"base_url":   srv.URL,
+			"limits":     map[string]any{"maxRecordsPerClaim": 2},
+		},
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if err := run([]string{"--sdk-stdio"}, bytes.NewReader(tightReq), &stdout, &stderr, liveEnv); err != nil {
+		t.Fatalf("run(tight maxRecordsPerClaim) error = %v\nstderr=%s", err, stderr.String())
+	}
+	var tightRes sdk.Result
+	if err := json.Unmarshal(stdout.Bytes(), &tightRes); err != nil {
+		t.Fatalf("decode tight result: %v", err)
+	}
+	if tightRes.State != sdk.ResultTerminal || len(tightRes.Statuses) == 0 || tightRes.Statuses[0].FailureClass != "fact-budget-exceeded" {
+		t.Fatalf("tight limit result = %+v, want terminal fact-budget-exceeded", tightRes)
+	}
+
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 0}); got != 0 {
+		t.Fatalf("clientMaxRecordsForLimits(0) = %d, want 0", got)
+	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: math.MaxInt}); got != math.MaxInt {
+		t.Fatalf("clientMaxRecordsForLimits(MaxInt) = %d, want MaxInt", got)
+	}
+}
+
+func TestRejectEmbeddedConfigSecretsRecursive(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		cfg      map[string]any
+		wantPath string
+	}{
+		{
+			name:     "top-level secret",
+			cfg:      map[string]any{"api_token": "raw"},
+			wantPath: "api_token",
+		},
+		{
+			name: "nested map secret",
+			cfg: map[string]any{
+				"source": map[string]any{"api_token": "raw"},
+			},
+			wantPath: "source.api_token",
+		},
+		{
+			name: "slice of map secret",
+			cfg: map[string]any{
+				"items": []any{
+					map[string]any{"name": "ok"},
+					map[string]any{"redaction_key": "raw"},
+				},
+			},
+			wantPath: "items[1].redaction_key",
+		},
+		{
+			name: "deeply nested mixed map and slice",
+			cfg: map[string]any{
+				"outer": map[string]any{
+					"nested": []any{
+						map[string]any{"Password": "raw"},
+					},
+				},
+			},
+			wantPath: "outer.nested[0].Password",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := rejectEmbeddedConfigSecrets(tc.cfg)
+			if err == nil {
+				t.Fatalf("rejectEmbeddedConfigSecrets(%s) = nil, want error mentioning %q", tc.name, tc.wantPath)
+			}
+			if !strings.Contains(err.Error(), tc.wantPath) {
+				t.Fatalf("error = %q, want dotted path %q", err.Error(), tc.wantPath)
+			}
+		})
+	}
+
+	// Excessively deep nesting fails closed instead of recursing unboundedly.
+	deep := map[string]any{"leaf": "ok"}
+	for range 40 {
+		deep = map[string]any{"next": deep}
+	}
+	if err := rejectEmbeddedConfigSecrets(deep); err == nil || !strings.Contains(err.Error(), "depth") {
+		t.Fatalf("rejectEmbeddedConfigSecrets(deep) = %v, want depth error", err)
+	}
+
+	// Safe nested config passes.
+	safe := map[string]any{
+		"account_id":    "acct-1",
+		"api_token_env": apiTokenEnv,
+		"source":        map[string]any{"redactionKeyEnv": redactionKeyEnv},
+		"items":         []any{map[string]any{"zone": "z-1"}},
+	}
+	if err := rejectEmbeddedConfigSecrets(safe); err != nil {
+		t.Fatalf("rejectEmbeddedConfigSecrets(safe) = %v, want nil", err)
 	}
 }

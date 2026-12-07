@@ -182,7 +182,7 @@ func SanitizeLogpushDestination(raw string, key Key) (LogpushDestination, error)
 		Fingerprint: fp,
 	}
 	prefix := strings.Trim(path.Clean("/"+parsed.Path), "/")
-	if prefix != "" && prefix != "." {
+	if prefix != "" && prefix != "." && !LooksSecretLike(prefix) {
 		out.PathPrefix = &prefix
 	}
 	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
@@ -223,35 +223,69 @@ func SanitizeOriginService(raw string) string {
 }
 
 func stripQueryAndUserinfo(raw string) string {
-	s := raw
+	s := strings.TrimSpace(raw)
 	if idx := strings.IndexAny(s, "?#"); idx >= 0 {
 		s = s[:idx]
 	}
-	if at := strings.IndexByte(s, '@'); at >= 0 {
-		s = s[at+1:]
+	scheme := ""
+	rest := s
+	if idx := strings.Index(s, "://"); idx >= 0 {
+		scheme = strings.ToLower(strings.TrimSpace(s[:idx]))
+		rest = s[idx+3:]
 	}
-	if slash := strings.IndexByte(s, '/'); slash >= 0 {
-		if strings.Contains(s, "://") {
-			if afterScheme := strings.Index(s, "://"); afterScheme >= 0 {
-				rest := s[afterScheme+3:]
-				if relSlash := strings.IndexByte(rest, '/'); relSlash >= 0 {
-					s = s[:afterScheme+3+relSlash]
-				}
-			}
-		} else {
-			s = s[:slash]
+	authority := rest
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		authority = rest[:slash]
+	}
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		authority = authority[at+1:]
+	}
+	authority = strings.TrimSpace(authority)
+	if scheme != "" {
+		if authority == "" {
+			return ""
 		}
+		return scheme + "://" + strings.ToLower(authority)
 	}
-	return strings.TrimSpace(s)
+	return authority
 }
 
-// SanitizeEndpointPath removes query parameters, fragments, and userinfo from
-// an API path before emitting it in a collection warning.
+// SanitizeEndpointPath removes scheme, authority, userinfo, query parameters,
+// and fragments from an API path before emitting it in a collection warning.
 func SanitizeEndpointPath(rawPath string) string {
 	trimmed := strings.TrimSpace(rawPath)
 	if idx := strings.IndexAny(trimmed, "?#"); idx >= 0 {
 		trimmed = trimmed[:idx]
 	}
+	if idx := strings.Index(trimmed, "://"); idx >= 0 {
+		rest := trimmed[idx+3:]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			trimmed = rest[slash:]
+		} else {
+			trimmed = ""
+		}
+	} else if strings.HasPrefix(trimmed, "//") {
+		rest := trimmed[2:]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			trimmed = rest[slash:]
+		} else {
+			trimmed = ""
+		}
+	} else if !strings.HasPrefix(trimmed, "/") {
+		firstSlash := strings.IndexByte(trimmed, '/')
+		prefix := trimmed
+		if firstSlash >= 0 {
+			prefix = trimmed[:firstSlash]
+		}
+		if strings.ContainsRune(prefix, '@') {
+			if firstSlash >= 0 {
+				trimmed = trimmed[firstSlash:]
+			} else {
+				trimmed = ""
+			}
+		}
+	}
+	trimmed = strings.TrimSpace(trimmed)
 	if trimmed == "" {
 		return "/"
 	}

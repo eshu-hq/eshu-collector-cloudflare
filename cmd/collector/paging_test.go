@@ -202,3 +202,84 @@ func TestStdioRejectsBadProtocolCursorAndOversizeFact(t *testing.T) {
 		t.Fatalf("oversize statuses = %+v", oversizeRes.Statuses)
 	}
 }
+
+func TestStdioCompactJSONAndPageWireSizeBound(t *testing.T) {
+	t.Parallel()
+
+	claim := demoClaim()
+	first, _ := runStdio(t, sdkRequest{
+		ProtocolVersion: collector.ProtocolVersionV1Alpha3,
+		Claim:           claim,
+		Config:          stdioFixtureConfig(nil),
+	})
+	maxSingle := 0
+	totalBytes := 0
+	for _, fact := range first.Facts {
+		sz, err := collector.FactWireBytes(fact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		totalBytes += sz
+		if sz > maxSingle {
+			maxSingle = sz
+		}
+	}
+	maxPageBytes := int64(maxSingle + (totalBytes-maxSingle)/2)
+	maxWireAllowed := maxPageBytes + collector.PageEnvelopeHeadroomBytes
+
+	cursor := ""
+	pagesChecked := 0
+	for {
+		req := sdkRequest{
+			ProtocolVersion: collector.ProtocolVersionV1Alpha3,
+			Claim:           claim,
+			Config:          stdioFixtureConfig(map[string]any{"limits": map[string]any{"maxPageBytes": float64(maxPageBytes)}}),
+		}
+		if cursor != "" {
+			req.Continuation = &collector.PageContinuation{Cursor: cursor}
+		}
+		var stdin, stdout, stderr bytes.Buffer
+		if err := json.NewEncoder(&stdin).Encode(req); err != nil {
+			t.Fatalf("Encode(req) error = %v", err)
+		}
+		if err := run([]string{"--sdk-stdio"}, &stdin, &stdout, &stderr, nil); err != nil {
+			t.Fatalf("run(--sdk-stdio) page %d error = %v\nstderr=%s", pagesChecked, err, stderr.String())
+		}
+		raw := stdout.Bytes()
+		if int64(len(raw)) > maxWireAllowed {
+			t.Fatalf("page %d encoded stdout %d bytes exceeds bound %d", pagesChecked, len(raw), maxWireAllowed)
+		}
+		trimmed := bytes.TrimSuffix(raw, []byte("\n"))
+		if bytes.Contains(trimmed, []byte("\n")) || bytes.Contains(trimmed, []byte("\n  ")) {
+			t.Fatalf("page %d stdout contains pretty-print indentation/newlines (len=%d)", pagesChecked, len(raw))
+		}
+		var compacted bytes.Buffer
+		if err := json.Compact(&compacted, trimmed); err != nil {
+			t.Fatalf("json.Compact page %d error = %v", pagesChecked, err)
+		}
+		if !bytes.Equal(trimmed, compacted.Bytes()) {
+			t.Fatalf("page %d stdout is not compact JSON (got %d bytes, compact %d bytes)", pagesChecked, len(trimmed), compacted.Len())
+		}
+		var decoded stdioPagedResult
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("decode page %d error = %v", pagesChecked, err)
+		}
+		pagesChecked++
+		if decoded.Page == nil || !decoded.Page.More {
+			break
+		}
+		cursor = decoded.Page.Cursor
+	}
+	if pagesChecked < 2 {
+		t.Fatalf("expected multi-page stream, checked %d page(s)", pagesChecked)
+	}
+
+	// Non-stdio file mode still emits human-readable indented JSON.
+	var fileOut, fileErr bytes.Buffer
+	if err := run([]string{"--input", "../../testdata/complete.json"}, strings.NewReader(""), &fileOut, &fileErr, nil); err != nil {
+		t.Fatalf("run(file mode) error = %v", err)
+	}
+	if !bytes.Contains(fileOut.Bytes(), []byte("\n  \"")) {
+		t.Fatalf("file-fixture mode lost pretty-print indentation")
+	}
+}

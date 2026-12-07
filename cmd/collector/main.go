@@ -120,7 +120,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	logHealth(stderr, health, resource)
 
 	encoder := json.NewEncoder(stdout)
-	encoder.SetIndent("", "  ")
+	if !*sdkStdio && page == nil {
+		encoder.SetIndent("", "  ")
+	}
 	if page != nil {
 		return encoder.Encode(collector.PagedResult{Result: result, Page: page})
 	}

@@ -82,7 +82,7 @@ func buildWAFRulesetFromAPI(accountID, zoneID, zoneName string, rs apiRulesetDet
 			ExpressionFingerprint: strPtrIfNonEmpty(fp),
 		})
 	}
-	ruleCount := int32(len(rs.Rules)) // #nosec G115 -- bounded ruleset limits
+	ruleCount := clampInt32(len(rs.Rules))
 	enabledFlag := enabledCount > 0 || ruleCount == 0
 	return WAFRulesetObservation{
 		AccountID:          accountID,
@@ -129,7 +129,7 @@ func buildEdgeRulesFromAPI(accountID, zoneID, zoneName string, rs apiRulesetDeta
 			}
 		}
 		sort.Strings(headerNames)
-		prio := int32(i + 1) // #nosec G115 -- bounded ruleset index
+		prio := clampInt32(i + 1)
 		anchors := []string{"zone:" + zoneID}
 		if originHost != nil {
 			anchors = append(anchors, "origin:"+*originHost)

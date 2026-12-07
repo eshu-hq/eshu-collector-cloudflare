@@ -5,13 +5,14 @@ package cloudflare
 
 import (
 	"context"
+	"net/url"
 	"strings"
 
 	"github.com/eshu-hq/eshu-collector-cloudflare/redact"
 )
 
 func (c *Client) collectTunnels(ctx context.Context, accountID string, snap *AccountSnapshot) error {
-	tunnels, truncated, err := getPaginatedList[apiTunnel](c, ctx, "list_tunnels", "/accounts/"+accountID+"/cfd_tunnel", nil, accountID, nil, snap)
+	tunnels, truncated, err := getPaginatedList[apiTunnel](c, ctx, "list_tunnels", "/accounts/"+url.PathEscape(accountID)+"/cfd_tunnel", nil, accountID, nil, snap)
 	if err != nil {
 		return handleDegradedError(accountID, nil, snap, err)
 	}
@@ -23,7 +24,7 @@ func (c *Client) collectTunnels(ctx context.Context, accountID string, snap *Acc
 		var originServices []string
 		if tun.RemoteConfig == nil || *tun.RemoteConfig {
 			var cfg apiTunnelConfig
-			err := c.getObject(ctx, "get_tunnel_config", "/accounts/"+accountID+"/cfd_tunnel/"+tun.ID+"/configurations", &cfg)
+			err := c.getObject(ctx, "get_tunnel_config", "/accounts/"+url.PathEscape(accountID)+"/cfd_tunnel/"+url.PathEscape(tun.ID)+"/configurations", &cfg)
 			if err != nil {
 				if derr := handleDegradedError(accountID, nil, snap, err); derr != nil {
 					return derr
@@ -39,7 +40,7 @@ func (c *Client) collectTunnels(ctx context.Context, accountID string, snap *Acc
 				}
 			}
 		}
-		connCount := int32(len(tun.Connections)) // #nosec G115 -- bounded connection count
+		connCount := clampInt32(len(tun.Connections))
 		var versions []string
 		for _, conn := range tun.Connections {
 			if v := strings.TrimSpace(conn.ClientVersion); v != "" {
@@ -63,7 +64,7 @@ func (c *Client) collectTunnels(ctx context.Context, accountID string, snap *Acc
 }
 
 func (c *Client) collectAccessApps(ctx context.Context, accountID string, snap *AccountSnapshot) error {
-	apps, truncated, err := getPaginatedList[apiAccessApp](c, ctx, "list_access_apps", "/accounts/"+accountID+"/access/apps", nil, accountID, nil, snap)
+	apps, truncated, err := getPaginatedList[apiAccessApp](c, ctx, "list_access_apps", "/accounts/"+url.PathEscape(accountID)+"/access/apps", nil, accountID, nil, snap)
 	if err != nil {
 		return handleDegradedError(accountID, nil, snap, err)
 	}
@@ -71,8 +72,8 @@ func (c *Client) collectAccessApps(ctx context.Context, accountID string, snap *
 		snap.Partial = true
 	}
 	for _, app := range apps {
-		idpCount := int32(len(app.AllowedIDPs)) // #nosec G115 -- bounded list
-		policyCount := int32(len(app.Policies)) // #nosec G115 -- bounded list
+		idpCount := clampInt32(len(app.AllowedIDPs))
+		policyCount := clampInt32(len(app.Policies))
 		serviceAuth := false
 		for _, p := range app.Policies {
 			d := strings.ToLower(strings.TrimSpace(p.Decision))
@@ -102,7 +103,7 @@ func (c *Client) collectAccessApps(ctx context.Context, accountID string, snap *
 }
 
 func (c *Client) collectAccountLogpush(ctx context.Context, accountID string, key redact.Key, snap *AccountSnapshot) error {
-	jobs, truncated, err := getPaginatedList[apiLogpushJob](c, ctx, "list_account_logpush_jobs", "/accounts/"+accountID+"/logpush/jobs", nil, accountID, nil, snap)
+	jobs, truncated, err := getPaginatedList[apiLogpushJob](c, ctx, "list_account_logpush_jobs", "/accounts/"+url.PathEscape(accountID)+"/logpush/jobs", nil, accountID, nil, snap)
 	if err != nil {
 		return handleDegradedError(accountID, nil, snap, err)
 	}

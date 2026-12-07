@@ -208,3 +208,55 @@ func TestSanitizeOriginServiceAndHelpers(t *testing.T) {
 		t.Fatalf("NormalizeDNSName = %q", got)
 	}
 }
+
+func TestRedactMultiAtOriginEndpointPathAndSecretLogpushPrefix(t *testing.T) {
+	t.Parallel()
+
+	originCases := []struct {
+		in   string
+		want string
+	}{
+		{"user@corp.example:secret@origin.internal:8080/health", "origin.internal:8080"},
+		{"http://user@corp:p%zz@origin.internal:8080/health", "http://origin.internal:8080"},
+		{"http://user@corp.example:secret@origin.internal:8080/users/alice@example.com?token=1", "http://origin.internal:8080"},
+		{"origin.internal:8080/users/alice@example.com", "origin.internal:8080"},
+		{"http://user:pass@/only-path", ""},
+	}
+	for _, tc := range originCases {
+		if got := SanitizeOriginService(tc.in); got != tc.want {
+			t.Errorf("SanitizeOriginService(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	endpointCases := []struct {
+		in   string
+		want string
+	}{
+		{"https://user:secret@api.cloudflare.com/client/v4/zones?token=abc", "/client/v4/zones"},
+		{"https://user@corp:p%zz@api.cloudflare.com/client/v4/zones/z1?x=1#frag", "/client/v4/zones/z1"},
+		{"https://api.cloudflare.com?token=abc", "/"},
+		{"//user:secret@api.cloudflare.com/client/v4/zones", "/client/v4/zones"},
+		{"//user:secret@api.cloudflare.com", "/"},
+		{"user:secret@api.cloudflare.com/client/v4/zones", "/client/v4/zones"},
+		{"user:secret@api.cloudflare.com", "/"},
+		{"/zones/z1/dns_records", "/zones/z1/dns_records"},
+	}
+	for _, tc := range endpointCases {
+		if got := SanitizeEndpointPath(tc.in); got != tc.want {
+			t.Errorf("SanitizeEndpointPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	key := testKey(t)
+	secretPrefixRaw := "https://logs.example.com/ingest/token=super-secret-value/logs?auth=abc"
+	lp, err := SanitizeLogpushDestination(secretPrefixRaw, key)
+	if err != nil {
+		t.Fatalf("SanitizeLogpushDestination(secret prefix) error = %v", err)
+	}
+	if lp.PathPrefix != nil {
+		t.Fatalf("SanitizeLogpushDestination leaked secret-like PathPrefix = %q, want nil", *lp.PathPrefix)
+	}
+	if lp.Host == nil || *lp.Host != "logs.example.com" || !strings.HasPrefix(lp.Fingerprint, markerPrefix) {
+		t.Fatalf("SanitizeLogpushDestination(secret prefix) = %+v", lp)
+	}
+}
