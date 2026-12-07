@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -198,6 +199,24 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 	if authRes.State != sdk.ResultTerminal || authRes.Statuses[0].FailureClass != "auth_denied" {
 		t.Fatalf("missing token result = %+v", authRes)
 	}
+	noTokMetrics := stderrMetrics(t, noTokErr.String())
+	foundMissingTokMetric := false
+	for _, m := range noTokMetrics.Metrics {
+		if m.Name != "eshu_dp_cloudflare_claims_total" {
+			continue
+		}
+		for _, pt := range m.Points {
+			if pt.Attributes["outcome"] == "terminal" && pt.Attributes["failure_class"] == "auth_denied" && pt.Value != nil && *pt.Value == 1 {
+				foundMissingTokMetric = true
+			}
+		}
+	}
+	if !foundMissingTokMetric {
+		t.Fatalf("missing token path omitted terminal/auth_denied claims_total: %+v", noTokMetrics)
+	}
+	if !strings.Contains(noTokErr.String(), `"msg":"cloudflare claim collected"`) || !strings.Contains(noTokErr.String(), `"failure_class":"auth_denied"`) {
+		t.Fatalf("missing token path omitted claim log:\n%s", noTokErr.String())
+	}
 
 	// Embedded credentials in Config fail closed.
 	badCfgReq := req
@@ -370,6 +389,7 @@ func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) 
 	var totalFactsMetric int64
 	var totalClaimsMetric int64
 	var totalRedactionsMetric int64
+	var page0Stderr string
 	pages := 0
 
 	for {
@@ -388,6 +408,9 @@ func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) 
 		}
 		if err := run([]string{"--sdk-stdio"}, &stdin, &stdout, &stderr, nil); err != nil {
 			t.Fatalf("page %d run(--sdk-stdio) error = %v\nstderr=%s", pages, err, stderr.String())
+		}
+		if pages == 0 {
+			page0Stderr = stderr.String()
 		}
 		var res stdioPagedResult
 		if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
@@ -433,6 +456,10 @@ func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) 
 	}
 	if totalClaimsMetric != 1 {
 		t.Fatalf("summed claims_total = %d across %d pages, want 1", totalClaimsMetric, pages)
+	}
+	wantLogFactCount := fmt.Sprintf(`"fact_count":%d`, len(reassembled))
+	if !strings.Contains(page0Stderr, wantLogFactCount) {
+		t.Fatalf("page 0 claim log missing total %s:\n%s", wantLogFactCount, page0Stderr)
 	}
 	if totalRedactionsMetric == 0 {
 		t.Fatal("summed redactions_total = 0, want > 0 from complete.json fixture")

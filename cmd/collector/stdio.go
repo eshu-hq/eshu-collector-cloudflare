@@ -173,6 +173,8 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 		token, _ = lookupEnv(cloudflareAuthEnv)
 	}
 	if strings.TrimSpace(token) == "" {
+		metrics.RecordClaim(ctx, "terminal", string(transport.FailureAuthDenied), 0)
+		cloudflare.LogClaimOutcome(logger, ctx, "terminal", string(transport.FailureAuthDenied), 0, 0, 0)
 		err := transport.NewProviderFailure("cloudflare", transport.FailureAuthDenied, true, fmt.Errorf("%s is required", cloudflareAuthEnv))
 		if res, handled := cloudflare.ResultFromError(plan.claim, time.Now().UTC(), err); handled {
 			return res, "", nil
@@ -181,6 +183,8 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 	}
 	key, err := resolveLiveRedactionKey(lookupEnv)
 	if err != nil {
+		metrics.RecordClaim(ctx, "terminal", string(transport.FailureTerminal), 0)
+		cloudflare.LogClaimOutcome(logger, ctx, "terminal", string(transport.FailureTerminal), 0, 0, 0)
 		return sdk.Result{}, "", err
 	}
 	client, err := cloudflare.NewClient(cloudflare.ClientConfig{

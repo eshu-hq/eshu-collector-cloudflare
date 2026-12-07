@@ -110,11 +110,15 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 
 	prePagingSucceeded := err == nil
 	prePagingFinal := result.State == sdk.ResultTerminal || result.State == sdk.ResultRetryable
+	prePagingWarnings := 0
+	for _, st := range result.Statuses {
+		prePagingWarnings += st.WarningCount
+	}
 	var page *collector.ResultPage
 	if err == nil {
 		result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
 	}
-	recordPostPagingTelemetry(context.Background(), metrics, logger, result, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
+	recordPostPagingTelemetry(context.Background(), metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
 	monitor.SetResource(limits)
 	if err != nil {
 		monitor.ObserveFailure(firstLine(err.Error()))
@@ -183,6 +187,8 @@ func recordPostPagingTelemetry(
 	metrics cloudflare.MetricsRecorder,
 	logger *slog.Logger,
 	result sdk.Result,
+	page *collector.ResultPage,
+	totalWarnings int,
 	continuation *collector.PageContinuation,
 	prePagingSucceeded bool,
 	prePagingFinal bool,
@@ -214,12 +220,12 @@ func recordPostPagingTelemetry(
 	if isResume {
 		return
 	}
-	warningCount := 0
-	for _, st := range result.Statuses {
-		warningCount += st.WarningCount
+	totalFacts := len(result.Facts)
+	if page != nil && page.TotalFacts > 0 {
+		totalFacts = page.TotalFacts
 	}
 	metrics.RecordClaim(ctx, string(result.State), "", elapsed)
-	cloudflare.LogClaimOutcome(logger, ctx, string(result.State), "", len(result.Facts), warningCount, elapsed)
+	cloudflare.LogClaimOutcome(logger, ctx, string(result.State), "", totalFacts, totalWarnings, elapsed)
 }
 
 func demoClaim() sdk.Claim {
