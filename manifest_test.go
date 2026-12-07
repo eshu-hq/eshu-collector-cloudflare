@@ -158,8 +158,8 @@ func TestManifestReleaseProvenance(t *testing.T) {
 	}
 }
 
-// TestManifestArtifactPlaceholderPinnedOnFirstPublish documents the
-// first-publish state: the placeholder digest is allowed only at version 0.1.0.
+// TestManifestArtifactPlaceholderPinnedOnFirstPublish verifies that the
+// all-zero initial artifact digest is allowed only at version 0.1.0.
 func TestManifestArtifactPlaceholderPinnedOnFirstPublish(t *testing.T) {
 	t.Parallel()
 
@@ -169,7 +169,7 @@ func TestManifestArtifactPlaceholderPinnedOnFirstPublish(t *testing.T) {
 			continue
 		}
 		if manifest.Metadata.Version != "0.1.0" {
-			t.Fatalf("artifact image %q is the unpinned placeholder digest past 0.1.0: run scripts/pin-digest.sh", artifact.Image)
+			t.Fatalf("artifact image %q uses the unpinned all-zero digest past 0.1.0: run scripts/pin-digest.sh", artifact.Image)
 		}
 	}
 }
