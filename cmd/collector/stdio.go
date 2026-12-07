@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -140,8 +141,8 @@ func parseLiveStdioPlan(plan stdioPlan, config map[string]any, sourceURI string,
 	if err != nil {
 		return stdioPlan{}, err
 	}
-	if hasTokenEnv && strings.TrimSpace(tokenEnvName) != "" && strings.TrimSpace(tokenEnvName) != apiTokenEnv {
-		return stdioPlan{}, fmt.Errorf("config \"api_token_env\" must be %q", apiTokenEnv)
+	if hasTokenEnv && strings.TrimSpace(tokenEnvName) != "" && strings.TrimSpace(tokenEnvName) != cloudflareAuthEnv {
+		return stdioPlan{}, fmt.Errorf("config \"api_token_env\" must be %q", cloudflareAuthEnv)
 	}
 	rkEnv, hasRKEnv, err := nestedOptionalString(config, "source", "redactionKeyEnv")
 	if err != nil {
@@ -167,10 +168,10 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 	}
 	var token string
 	if lookupEnv != nil {
-		token, _ = lookupEnv(apiTokenEnv)
+		token, _ = lookupEnv(cloudflareAuthEnv)
 	}
 	if strings.TrimSpace(token) == "" {
-		err := transport.NewProviderFailure("cloudflare", transport.FailureAuthDenied, true, fmt.Errorf("%s is required", apiTokenEnv))
+		err := transport.NewProviderFailure("cloudflare", transport.FailureAuthDenied, true, fmt.Errorf("%s is required", cloudflareAuthEnv))
 		if res, handled := cloudflare.ResultFromError(plan.claim, time.Now().UTC(), err); handled {
 			return res, "", nil
 		}
@@ -213,7 +214,15 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 }
 
 func collectFilePlan(ctx context.Context, inputPath, sourceURI, previousDigest string, claim sdk.Claim, limits collector.ResourceUse) (sdk.Result, string, error) {
-	file, err := os.Open(inputPath) // #nosec G304 -- operator-configured fixture path
+	cleanPath := filepath.Clean(inputPath)
+	root, err := os.OpenRoot(filepath.Dir(cleanPath))
+	if err != nil {
+		return sdk.Result{}, "", err
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+	file, err := root.Open(filepath.Base(cleanPath))
 	if err != nil {
 		return sdk.Result{}, "", err
 	}

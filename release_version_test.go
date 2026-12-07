@@ -35,7 +35,7 @@ func TestReleaseVersionStepComparesTagWithManifest(t *testing.T) {
 
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		t.Skip("bash is not available")
+		t.Fatalf("bash is required: %v", err)
 	}
 	script := versionStepRun(t)
 	manifest := func(version string) string {
@@ -86,7 +86,7 @@ func TestReleaseVersionStepAcceptsTheCheckedInManifest(t *testing.T) {
 
 	bash, err := exec.LookPath("bash")
 	if err != nil {
-		t.Skip("bash is not available")
+		t.Fatalf("bash is required: %v", err)
 	}
 	raw, err := os.ReadFile("manifest.yaml")
 	if err != nil {

@@ -109,7 +109,15 @@ func seed(dest string, executable string, manifest []byte) (string, error) {
 }
 
 func copyExecutable(source string, target string) (string, error) {
-	in, err := os.Open(source) // #nosec G304 -- process's own executable path
+	cleanSource := filepath.Clean(source)
+	root, err := os.OpenRoot(filepath.Dir(cleanSource))
+	if err != nil {
+		return "", errors.New("seed: open own executable")
+	}
+	defer func() {
+		_ = root.Close()
+	}()
+	in, err := root.Open(filepath.Base(cleanSource))
 	if err != nil {
 		return "", errors.New("seed: open own executable")
 	}

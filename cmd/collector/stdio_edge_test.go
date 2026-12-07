@@ -102,7 +102,7 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 
 	// Missing redaction key in live mode fails closed.
 	tokOnly := func(k string) (string, bool) {
-		if k == apiTokenEnv {
+		if k == cloudflareAuthEnv {
 			return "cf-tok", true
 		}
 		return "", false
@@ -130,7 +130,7 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 
 	liveEnv := func(k string) (string, bool) {
 		switch k {
-		case apiTokenEnv:
+		case cloudflareAuthEnv:
 			return "cf-tok", true
 		case redactionKeyEnv:
 			return "rk-material", true
@@ -181,7 +181,7 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 	// Blank redaction key fails closed.
 	blankKeyEnv := func(k string) (string, bool) {
 		switch k {
-		case apiTokenEnv:
+		case cloudflareAuthEnv:
 			return "cf-tok", true
 		case redactionKeyEnv:
 			return "   ", true
@@ -252,7 +252,7 @@ func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
 
 	liveEnv := func(k string) (string, bool) {
 		switch k {
-		case apiTokenEnv:
+		case cloudflareAuthEnv:
 			return "cf-tok", true
 		case redactionKeyEnv:
 			return "rk-material", true
@@ -382,7 +382,7 @@ func TestRejectEmbeddedConfigSecretsRecursive(t *testing.T) {
 	// Safe nested config passes.
 	safe := map[string]any{
 		"account_id":    "acct-1",
-		"api_token_env": apiTokenEnv,
+		"api_token_env": cloudflareAuthEnv,
 		"source":        map[string]any{"redactionKeyEnv": redactionKeyEnv},
 		"items":         []any{map[string]any{"zone": "z-1"}},
 	}

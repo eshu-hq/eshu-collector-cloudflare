@@ -115,7 +115,7 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 
 	liveEnv := func(k string) (string, bool) {
 		switch k {
-		case apiTokenEnv:
+		case cloudflareAuthEnv:
 			return liveToken, true
 		case redactionKeyEnv:
 			return liveRedactionKey, true
@@ -129,7 +129,7 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 		Config: map[string]any{
 			"account_id":    "acct-live",
 			"base_url":      srv.URL,
-			"api_token_env": apiTokenEnv,
+			"api_token_env": cloudflareAuthEnv,
 			"source":        map[string]any{"redactionKeyEnv": redactionKeyEnv},
 		},
 	}

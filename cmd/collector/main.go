@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	apiTokenEnv     = "CLOUDFLARE_API_TOKEN" // #nosec G101 -- env var name, not credential
-	redactionKeyEnv = "ESHU_CLOUDFLARE_REDACTION_KEY"
+	cloudflareAuthEnv = "CLOUDFLARE_API_TOKEN"
+	redactionKeyEnv   = "ESHU_CLOUDFLARE_REDACTION_KEY"
 )
 
 func main() {
