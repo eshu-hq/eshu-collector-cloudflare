@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
@@ -33,6 +34,10 @@ func main() {
 }
 
 func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool)) error {
+	return runWithCacheDir(args, stdin, stdout, stderr, lookupEnv, defaultPageCacheDir())
+}
+
+func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool), cacheDir string) error {
 	if len(args) > 0 && args[0] == "seed" {
 		var getenv func(string) string
 		if lookupEnv != nil {
@@ -90,6 +95,10 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	var err error
 	emitProtocol := sdk.ProtocolVersionV1Alpha1
 	var emitContinuation *collector.PageContinuation
+	var liveCacheScope string
+	var liveMode bool
+	var resumeCacheKey string
+	var cacheHit bool
 	if *sdkStdio {
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
@@ -98,9 +107,25 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 			limits = plan.limits
 			emitProtocol = plan.protocol
 			emitContinuation = plan.continuation
-			result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-				return collectStdioPlan(ctx, plan, lookupEnv, metrics, logger)
-			}, limits)
+			liveMode = plan.liveMode
+			liveCacheScope = plan.claim.Scope.ID
+			if liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && emitContinuation != nil && strings.TrimSpace(emitContinuation.Cursor) != "" {
+				if key, ok := collector.CursorCacheKey(liveCacheScope, emitContinuation.Cursor); ok {
+					resumeCacheKey = key
+					if cachedRes, cachedDigest, hit := loadPagedGeneration(cacheDir, key, logger); hit &&
+						claimsEqual(cachedRes.Claim, plan.claim) &&
+						cachedRes.Generation.ID == plan.claim.GenerationID {
+						result = cachedRes
+						outcomeDigest = cachedDigest
+						cacheHit = true
+					}
+				}
+			}
+			if !cacheHit {
+				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+					return collectStdioPlan(ctx, plan, lookupEnv, metrics, logger)
+				}, limits)
+			}
 		}
 	} else {
 		result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
@@ -114,9 +139,19 @@ func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, loo
 	for _, st := range result.Statuses {
 		prePagingWarnings += st.WarningCount
 	}
+	fullResult := result
 	var page *collector.ResultPage
 	if err == nil {
 		result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
+	}
+	if err == nil && liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && page != nil {
+		if !cacheHit && page.More && page.Cursor != "" {
+			if key, ok := collector.CursorCacheKey(liveCacheScope, page.Cursor); ok {
+				savePagedGeneration(cacheDir, key, fullResult, outcomeDigest, time.Now().UTC(), logger)
+			}
+		} else if emitContinuation != nil && !page.More && resumeCacheKey != "" {
+			deletePagedGeneration(cacheDir, resumeCacheKey)
+		}
 	}
 	recordPostPagingTelemetry(context.Background(), metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
 	monitor.SetResource(limits)
