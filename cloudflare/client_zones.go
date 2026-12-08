@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/eshu-hq/eshu-collector-cloudflare/redact"
 )
@@ -21,6 +22,7 @@ func (c *Client) collectZones(ctx context.Context, accountID string, filter map[
 	if truncated {
 		snap.Partial = true
 	}
+	selected := make([]apiZone, 0, len(zones))
 	for _, z := range zones {
 		if len(filter) > 0 && !filter[z.ID] {
 			continue
@@ -28,26 +30,87 @@ func (c *Client) collectZones(ctx context.Context, accountID string, filter map[
 		if snap.AccountName == "" && strings.TrimSpace(z.Account.Name) != "" {
 			snap.AccountName = strings.TrimSpace(z.Account.Name)
 		}
-		zName := redact.NormalizeDNSName(z.Name)
-		zoneObs, err := c.buildZoneWithSettings(ctx, accountID, z, zName, snap)
+		selected = append(selected, z)
+	}
+	if len(selected) == 0 {
+		return nil
+	}
+	workers := c.zoneConcurrency
+	if workers <= 0 {
+		workers = DefaultZoneConcurrency
+	}
+	if workers > len(selected) {
+		workers = len(selected)
+	}
+	results := make([]AccountSnapshot, len(selected))
+	errs := make([]error, len(selected))
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan int, len(selected))
+	for i := range selected {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if workCtx.Err() != nil {
+					return
+				}
+				slot := AccountSnapshot{AccountName: snap.AccountName}
+				if err := c.collectOneZone(workCtx, accountID, selected[idx], key, &slot); err != nil {
+					errs[idx] = err
+					cancel()
+					return
+				}
+				results[idx] = slot
+			}
+		}()
+	}
+	wg.Wait()
+
+	for _, err := range errs {
 		if err != nil {
 			return err
 		}
-		snap.Zones = append(snap.Zones, zoneObs)
-		if err := c.collectZoneDNS(ctx, accountID, z.ID, zName, key, snap); err != nil {
-			return err
+	}
+	for _, slot := range results {
+		if slot.Partial {
+			snap.Partial = true
 		}
-		if err := c.collectZoneRulesets(ctx, accountID, z.ID, zName, key, snap); err != nil {
-			return err
-		}
-		if err := c.collectZonePageRules(ctx, accountID, z.ID, zName, key, snap); err != nil {
-			return err
-		}
-		if err := c.collectZoneLogpush(ctx, accountID, z.ID, zName, key, snap); err != nil {
-			return err
-		}
+		snap.Zones = append(snap.Zones, slot.Zones...)
+		snap.DNSRecords = append(snap.DNSRecords, slot.DNSRecords...)
+		snap.WAFRulesets = append(snap.WAFRulesets, slot.WAFRulesets...)
+		snap.EdgeRules = append(snap.EdgeRules, slot.EdgeRules...)
+		snap.LogpushJobs = append(snap.LogpushJobs, slot.LogpushJobs...)
+		snap.Warnings = append(snap.Warnings, slot.Warnings...)
 	}
 	return nil
+}
+
+func (c *Client) collectOneZone(ctx context.Context, accountID string, z apiZone, key redact.Key, slot *AccountSnapshot) error {
+	zName := redact.NormalizeDNSName(z.Name)
+	zoneObs, err := c.buildZoneWithSettings(ctx, accountID, z, zName, slot)
+	if err != nil {
+		return err
+	}
+	slot.Zones = append(slot.Zones, zoneObs)
+	if err := c.collectZoneDNS(ctx, accountID, z.ID, zName, key, slot); err != nil {
+		return err
+	}
+	if err := c.collectZoneRulesets(ctx, accountID, z.ID, zName, key, slot); err != nil {
+		return err
+	}
+	if err := c.collectZonePageRules(ctx, accountID, z.ID, zName, key, slot); err != nil {
+		return err
+	}
+	return c.collectZoneLogpush(ctx, accountID, z.ID, zName, key, slot)
 }
 
 func (c *Client) buildZoneWithSettings(ctx context.Context, accountID string, z apiZone, zName string, snap *AccountSnapshot) (ZoneObservation, error) {

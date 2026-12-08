@@ -23,22 +23,24 @@ const defaultHTTPTimeout = 30 * time.Second
 
 // ClientConfig configures the read-only Cloudflare REST API v4 client.
 type ClientConfig struct {
-	BaseURL    string
-	Token      string
-	HTTPClient transport.HTTPDoer
-	PerPage    int
-	MaxPages   int
-	MaxRecords int
+	BaseURL         string
+	Token           string
+	HTTPClient      transport.HTTPDoer
+	PerPage         int
+	MaxPages        int
+	MaxRecords      int
+	ZoneConcurrency int
 }
 
 // Client is a bounded read-only Cloudflare REST API v4 HTTP client.
 type Client struct {
-	baseURL    *url.URL
-	token      string
-	httpClient transport.HTTPDoer
-	perPage    int
-	maxPages   int
-	maxRecords int
+	baseURL         *url.URL
+	token           string
+	httpClient      transport.HTTPDoer
+	perPage         int
+	maxPages        int
+	maxRecords      int
+	zoneConcurrency int
 }
 
 type endpointDegradedError struct {
@@ -110,13 +112,21 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if maxRecords <= 0 {
 		maxRecords = DefaultMaxRecords
 	}
+	zoneConcurrency := cfg.ZoneConcurrency
+	if zoneConcurrency <= 0 {
+		zoneConcurrency = DefaultZoneConcurrency
+	}
+	if zoneConcurrency > MaxZoneConcurrency {
+		zoneConcurrency = MaxZoneConcurrency
+	}
 	return &Client{
-		baseURL:    base,
-		token:      token,
-		httpClient: httpClient,
-		perPage:    perPage,
-		maxPages:   maxPages,
-		maxRecords: maxRecords,
+		baseURL:         base,
+		token:           token,
+		httpClient:      httpClient,
+		perPage:         perPage,
+		maxPages:        maxPages,
+		maxRecords:      maxRecords,
+		zoneConcurrency: zoneConcurrency,
 	}, nil
 }
 
