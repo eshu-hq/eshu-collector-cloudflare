@@ -4,7 +4,9 @@
 package collector
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -54,4 +56,19 @@ func decodePageCursor(encoded string) (pageCursor, error) {
 		return pageCursor{}, fmt.Errorf("decode page cursor: digest is required")
 	}
 	return cursor, nil
+}
+
+// CursorCacheKey derives a deterministic 64-char hex cache key binding a
+// v1alpha3 continuation cursor to scopeID, GenerationID, and Digest.
+func CursorCacheKey(scopeID, encodedCursor string) (string, bool) {
+	scope := strings.TrimSpace(scopeID)
+	if scope == "" || strings.TrimSpace(encodedCursor) == "" {
+		return "", false
+	}
+	cursor, err := decodePageCursor(encodedCursor)
+	if err != nil {
+		return "", false
+	}
+	sum := sha256.Sum256([]byte(scope + "\x00" + cursor.GenerationID + "\x00" + cursor.Digest))
+	return hex.EncodeToString(sum[:]), true
 }
