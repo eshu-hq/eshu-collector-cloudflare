@@ -148,6 +148,19 @@ func (s *ClaimedSource) Collect(ctx context.Context, claim sdk.Claim, g grant.Gr
 		if failure.TerminalFailure() {
 			outcome = "terminal"
 		}
+		if s.cfg.Logger != nil {
+			op := failure.FailureOperation()
+			statusCode := failure.FailureStatusCode()
+			if op != "" || statusCode > 0 {
+				s.cfg.Logger.WarnContext(
+					ctx,
+					"cloudflare provider request failed",
+					slog.String("operation", op),
+					slog.Int("http_status", statusCode),
+					slog.String("failure_class", failure.FailureClass()),
+				)
+			}
+		}
 		s.recordClaimOutcome(ctx, outcome, failure.FailureClass(), 0, 0, started)
 		return sdk.Result{}, "", failure
 	}

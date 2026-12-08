@@ -85,8 +85,8 @@ func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
 				"success": true,
 				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-example-001"}}},
 			})
-		case "/zones/z-1/settings/ssl", "/zones/z-1/settings/min_tls_version", "/zones/z-1/settings/always_use_https":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "setting", "value": "strict"}})
+		case "/zones/z-1/settings":
+			writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
 		case "/zones/z-1/dns_records", "/zones/z-1/rulesets", "/zones/z-1/pagerules", "/zones/z-1/logpush/jobs",
 			"/accounts/acct-example-001/cfd_tunnel", "/accounts/acct-example-001/logpush/jobs":
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})

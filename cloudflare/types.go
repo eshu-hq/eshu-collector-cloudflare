@@ -20,8 +20,9 @@ const (
 	// SchemaVersionV1 is the schema version emitted for all cloudflare_* facts.
 	SchemaVersionV1 = "1.0.0"
 
-	// DefaultPerPage is the Cloudflare API v4 page size bound.
-	DefaultPerPage = 100
+	// DefaultPerPage is the Cloudflare API v4 page size bound (capped at 50
+	// because /zones and /zones/{id}/rulesets reject per_page > 50 with HTTP 400).
+	DefaultPerPage = 50
 	// DefaultMaxPages bounds pagination depth per endpoint.
 	DefaultMaxPages = 100
 	// DefaultMaxRecords bounds total resource records per collection.

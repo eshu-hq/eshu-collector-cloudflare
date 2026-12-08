@@ -291,13 +291,14 @@ func TestSourceLogsClaimOutcomeOnFailures(t *testing.T) {
 	}
 	assertLogOutcome(t, &payloadLog, "terminal", FailureClassPayloadBudgetExceeded)
 
-	// 4. Provider HTTP 401 logs outcome=terminal, failure_class=auth_denied.
+	// 4. Provider HTTP 401 logs secret-free WARN provider failure + outcome=terminal, failure_class=auth_denied.
+	const testSecretToken = "cf-secret-token-must-not-log"
 	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer unauthSrv.Close()
 	var authLog bytes.Buffer
-	authClient, err := NewClient(ClientConfig{BaseURL: unauthSrv.URL, Token: "tok"})
+	authClient, err := NewClient(ClientConfig{BaseURL: unauthSrv.URL, Token: testSecretToken})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,6 +315,28 @@ func TestSourceLogsClaimOutcomeOnFailures(t *testing.T) {
 	}
 	if _, _, err := authSrc.Collect(context.Background(), testClaim("gen-401"), grant.Grant{}); err == nil {
 		t.Fatal("401 collect succeeded, want error")
+	}
+	rawAuthLogs := authLog.String()
+	for _, forbidden := range []string{testSecretToken, unauthSrv.URL, "acct-example-001"} {
+		if strings.Contains(rawAuthLogs, forbidden) {
+			t.Fatalf("provider failure logs leaked %q: %s", forbidden, rawAuthLogs)
+		}
+	}
+	var foundWarn bool
+	for _, line := range strings.Split(strings.TrimSpace(rawAuthLogs), "\n") {
+		var entry map[string]any
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("unmarshal log line %q: %v", line, err)
+		}
+		if entry["msg"] == "cloudflare provider request failed" {
+			foundWarn = true
+			if entry["level"] != "WARN" || entry["operation"] != "list_zones" || entry["http_status"] != float64(http.StatusUnauthorized) || entry["failure_class"] != string(transport.FailureAuthDenied) {
+				t.Fatalf("provider failure warn log = %+v, want level=WARN operation=list_zones http_status=401 failure_class=auth_denied", entry)
+			}
+		}
+	}
+	if !foundWarn {
+		t.Fatalf("missing provider failure WARN log in output: %s", rawAuthLogs)
 	}
 	assertLogOutcome(t, &authLog, "terminal", string(transport.FailureAuthDenied))
 }

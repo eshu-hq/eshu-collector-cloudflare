@@ -109,7 +109,7 @@ func TestClientCursorFilterOverflowAndDegradations(t *testing.T) {
 					{"id": "z-skip", "name": "skip.example.com", "status": "active"},
 				},
 			})
-		case "/zones/z-keep/settings/ssl", "/zones/z-keep/settings/min_tls_version", "/zones/z-keep/settings/always_use_https":
+		case "/zones/z-keep/settings":
 			w.WriteHeader(http.StatusForbidden)
 		case "/zones/z-keep/dns_records":
 			writeJSONResponse(t, w, map[string]any{
@@ -349,6 +349,7 @@ func TestSourceValidationBudgetsErrorsAndTelemetry(t *testing.T) {
 		Provider:            fp,
 		RedactionKey:        key,
 		Limits:              collector.ResourceUse{MaxRecordsPerClaim: 100, MaxPayloadBytes: 10, ClaimTimeoutSeconds: 30, MaxPageBytes: 4096},
+		Now:                 func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -390,15 +391,15 @@ func TestClientMaxPagesAndUpstream500Propagation(t *testing.T) {
 	key := testRedactionKey(t)
 	// MaxPages truncation + remaining <= 0 truncation.
 	pageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/zones":
+		switch r.URL.Path {
+		case "/zones":
 			writeJSONResponse(t, w, map[string]any{
 				"success":     true,
 				"result":      []map[string]any{{"id": "z1", "name": "a.example", "status": "active"}},
 				"result_info": map[string]any{"total_pages": 3, "total_count": 5},
 			})
-		case strings.HasPrefix(r.URL.Path, "/zones/z1/settings/"):
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "s", "value": "strict"}})
+		case "/zones/z1/settings":
+			writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
 		default:
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
 		}
@@ -427,8 +428,8 @@ func TestClientMaxPagesAndUpstream500Propagation(t *testing.T) {
 			})
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/zones/") && strings.Contains(r.URL.Path, "/settings/") {
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "s", "value": "strict"}})
+		if strings.HasPrefix(r.URL.Path, "/zones/") && strings.HasSuffix(r.URL.Path, "/settings") {
+			writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
 			return
 		}
 		writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
@@ -442,6 +443,7 @@ func TestClientMaxPagesAndUpstream500Propagation(t *testing.T) {
 
 	// Non-degraded HTTP 500 propagates out of every collection stage.
 	failPaths := []string{
+		"/zones/z1/settings",
 		"/zones/z1/dns_records",
 		"/zones/z1/rulesets",
 		"/zones/z1/pagerules",
@@ -460,8 +462,8 @@ func TestClientMaxPagesAndUpstream500Propagation(t *testing.T) {
 				writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "z1", "name": "a.example", "status": "active"}}})
 				return
 			}
-			if strings.HasPrefix(r.URL.Path, "/zones/z1/settings/") {
-				writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "s", "value": "strict"}})
+			if r.URL.Path == "/zones/z1/settings" {
+				writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
 				return
 			}
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})

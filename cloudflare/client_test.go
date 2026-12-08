@@ -64,12 +64,15 @@ func TestClientFullPaginatedCollectionAndRedaction(t *testing.T) {
 				}},
 				"result_info": map[string]any{"page": 1, "per_page": 1, "total_pages": 1, "total_count": 1},
 			})
-		case "/zones/z-1/settings/ssl":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "ssl", "value": "strict"}})
-		case "/zones/z-1/settings/min_tls_version":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "min_tls_version", "value": "1.2"}})
-		case "/zones/z-1/settings/always_use_https":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "always_use_https", "value": "on"}})
+		case "/zones/z-1/settings":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{
+					{"id": "ssl", "value": "strict"},
+					{"id": "min_tls_version", "value": "1.2"},
+					{"id": "always_use_https", "value": "on"},
+				},
+			})
 		case "/zones/z-1/dns_records":
 			page := r.URL.Query().Get("page")
 			if page == "1" || page == "" {
@@ -254,12 +257,15 @@ func TestClientDegrades403And404ToWarningsAndClassifiesAuthAnd429(t *testing.T) 
 				"success": true,
 				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-1"}}},
 			})
-		case "/zones/z-1/settings/ssl":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "ssl", "value": "strict"}})
-		case "/zones/z-1/settings/min_tls_version":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "min_tls_version", "value": "1.2"}})
-		case "/zones/z-1/settings/always_use_https":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "always_use_https", "value": true}})
+		case "/zones/z-1/settings":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{
+					{"id": "ssl", "value": "strict"},
+					{"id": "min_tls_version", "value": "1.2"},
+					{"id": "always_use_https", "value": true},
+				},
+			})
 		case "/zones/z-1/dns_records", "/zones/z-1/rulesets", "/zones/z-1/pagerules":
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
 		case "/zones/z-1/logpush/jobs", "/accounts/acct-1/access/apps":
@@ -335,8 +341,8 @@ func TestClientTruncationAndValidationErrors(t *testing.T) {
 				},
 				"result_info": map[string]any{"page": 1, "per_page": 2, "total_pages": 5, "total_count": 10},
 			})
-		case "/zones/z-1/settings/ssl", "/zones/z-1/settings/min_tls_version", "/zones/z-1/settings/always_use_https":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{"id": "setting", "value": "strict"}})
+		case "/zones/z-1/settings":
+			writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
 		default:
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
 		}
@@ -395,7 +401,7 @@ func TestClientEscapesPathIdentifiers(t *testing.T) {
 				}},
 			})
 		default:
-			if strings.Contains(r.URL.Path, "/settings/") || strings.HasSuffix(r.URL.Path, "/configurations") || strings.Contains(r.URL.Path, "/rulesets/") {
+			if strings.HasSuffix(r.URL.Path, "/configurations") || strings.Contains(r.URL.Path, "/rulesets/") {
 				writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{}})
 				return
 			}
@@ -416,7 +422,7 @@ func TestClientEscapesPathIdentifiers(t *testing.T) {
 	}
 
 	wantSubstrings := []string{
-		"/zones/z%2F1/settings/ssl",
+		"/zones/z%2F1/settings",
 		"/zones/z%2F1/dns_records",
 		"/zones/z%2F1/rulesets/rs%2F1",
 		"/accounts/acct%2F1/cfd_tunnel/tun%2F1/configurations",
