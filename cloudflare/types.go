@@ -27,6 +27,12 @@ const (
 	DefaultMaxPages = 100
 	// DefaultMaxRecords bounds total resource records per collection.
 	DefaultMaxRecords = 5000
+	// DefaultZoneConcurrency bounds parallel per-zone API fanout so large
+	// enterprise accounts finish well inside claimTimeoutSeconds while staying
+	// polite to Cloudflare REST API rate limits.
+	DefaultZoneConcurrency = 8
+	// MaxZoneConcurrency caps configured per-zone worker parallelism.
+	MaxZoneConcurrency = 16
 	// maxFixtureBytes caps offline fixture reads and API bodies at 32 MiB.
 	maxFixtureBytes = 32 << 20
 )
