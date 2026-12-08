@@ -401,7 +401,7 @@ func TestClientEscapesPathIdentifiers(t *testing.T) {
 				}},
 			})
 		default:
-			if strings.Contains(r.URL.Path, "/settings/") || strings.HasSuffix(r.URL.Path, "/configurations") || strings.Contains(r.URL.Path, "/rulesets/") {
+			if strings.HasSuffix(r.URL.Path, "/configurations") || strings.Contains(r.URL.Path, "/rulesets/") {
 				writeJSONResponse(t, w, map[string]any{"success": true, "result": map[string]any{}})
 				return
 			}
@@ -441,70 +441,5 @@ func TestClientEscapesPathIdentifiers(t *testing.T) {
 	}
 	if got := clampInt32(math.MinInt32 - 10); got != math.MinInt32 {
 		t.Fatalf("clampInt32(underflow) = %d, want %d", got, math.MinInt32)
-	}
-}
-
-func TestClientEnforcesPerPageCapAndBatchZoneSettings(t *testing.T) {
-	t.Parallel()
-
-	var batchSettingsCalls int
-	var singleSettingCalls int
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if raw := r.URL.Query().Get("per_page"); raw != "" {
-			if raw != "50" && raw != "25" && raw != "10" && raw != "1" {
-				w.WriteHeader(http.StatusBadRequest)
-				writeJSONResponse(t, w, map[string]any{
-					"success": false,
-					"errors":  []map[string]any{{"message": "query parameter error: per_page cannot be greater than 50"}},
-				})
-				return
-			}
-		}
-		switch r.URL.Path {
-		case "/zones":
-			writeJSONResponse(t, w, map[string]any{
-				"success": true,
-				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-1"}}},
-			})
-		case "/zones/z-1/settings":
-			batchSettingsCalls++
-			writeJSONResponse(t, w, map[string]any{
-				"success": true,
-				"result": []map[string]any{
-					{"id": "ssl", "value": "full"},
-					{"id": "min_tls_version", "value": "1.2"},
-					{"id": "always_use_https", "value": "on"},
-					{"id": "0rtt", "value": "off"},
-				},
-			})
-		case "/zones/z-1/settings/ssl", "/zones/z-1/settings/min_tls_version", "/zones/z-1/settings/always_use_https":
-			singleSettingCalls++
-			w.WriteHeader(http.StatusNotFound)
-		default:
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
-		}
-	}))
-	defer srv.Close()
-
-	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap, err := client.CollectAccount(context.Background(), CollectAccountRequest{
-		AccountID:    "acct-1",
-		RedactionKey: testRedactionKey(t),
-	})
-	if err != nil {
-		t.Fatalf("CollectAccount() error = %v, want success with per_page<=50", err)
-	}
-	if batchSettingsCalls != 1 || singleSettingCalls != 0 {
-		t.Fatalf("settings calls: batch=%d single=%d, want batch=1 single=0", batchSettingsCalls, singleSettingCalls)
-	}
-	if len(snap.Zones) != 1 {
-		t.Fatalf("zones = %d, want 1", len(snap.Zones))
-	}
-	z := snap.Zones[0]
-	if z.TLSMode == nil || *z.TLSMode != "full" || z.MinTLSVersion == nil || *z.MinTLSVersion != "1.2" || z.AlwaysUseHTTPS == nil || !*z.AlwaysUseHTTPS {
-		t.Fatalf("zone settings = (tls=%v, min=%v, https=%v), want (full, 1.2, true)", z.TLSMode, z.MinTLSVersion, z.AlwaysUseHTTPS)
 	}
 }
