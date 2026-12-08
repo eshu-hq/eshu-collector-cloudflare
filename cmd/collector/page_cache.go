@@ -4,12 +4,17 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,7 +33,7 @@ type cachedPagedGeneration struct {
 }
 
 func defaultPageCacheDir() string {
-	return filepath.Join(os.TempDir(), pageCacheDirName)
+	return filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d", pageCacheDirName, os.Getuid()))
 }
 
 func isValidCacheKey(key string) bool {
@@ -44,6 +49,27 @@ func isValidCacheKey(key string) bool {
 	return true
 }
 
+func claimsEqual(a, b sdk.Claim) bool {
+	return a.ComponentID == b.ComponentID &&
+		a.InstanceID == b.InstanceID &&
+		a.CollectorKind == b.CollectorKind &&
+		a.SourceSystem == b.SourceSystem &&
+		a.Scope == b.Scope &&
+		a.SourceRunID == b.SourceRunID &&
+		a.GenerationID == b.GenerationID &&
+		a.WorkItemID == b.WorkItemID &&
+		a.FencingToken == b.FencingToken &&
+		a.Attempt == b.Attempt &&
+		a.Deadline.Equal(b.Deadline) &&
+		a.ConfigHandle == b.ConfigHandle &&
+		slices.Equal(a.ScopeQueries, b.ScopeQueries) &&
+		slices.Equal(a.ScopeCVEIDs, b.ScopeCVEIDs)
+}
+
+func isResumableCacheState(state sdk.ResultState) bool {
+	return state == sdk.ResultComplete || state == sdk.ResultPartial
+}
+
 func randomTempName() (string, bool) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -52,34 +78,80 @@ func randomTempName() (string, bool) {
 	return ".page-" + hex.EncodeToString(raw[:]) + ".tmp", true
 }
 
-func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest string, now time.Time) {
-	if strings.TrimSpace(dir) == "" || !isValidCacheKey(key) {
-		return
+func openVerifiedCacheRoot(dir string, create bool) (*os.Root, string) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, "empty_dir"
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
+	if create {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, "mkdir_failed"
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, "not_found"
+		}
+		return nil, "lstat_failed"
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, "invalid_dir_type"
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return nil, "insecure_dir_mode"
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
+		return nil, "open_root_failed"
+	}
+	return root, ""
+}
+
+func logPageCacheWarn(logger *slog.Logger, op, reason string) {
+	if logger == nil {
+		return
+	}
+	logger.WarnContext(
+		context.Background(),
+		"cloudflare page cache operation failed",
+		slog.String("operation", op),
+		slog.String("reason", reason),
+	)
+}
+
+func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest string, now time.Time, logger *slog.Logger) {
+	if !isValidCacheKey(key) {
+		return
+	}
+	root, reason := openVerifiedCacheRoot(dir, true)
+	if root == nil {
+		logPageCacheWarn(logger, "save", reason)
 		return
 	}
 	defer func() {
 		_ = root.Close()
 	}()
-	sweepExpiredPageCache(dir, root, now)
+	sweepExpiredPageCache(root, now)
 	payload, err := json.Marshal(cachedPagedGeneration{
 		Result:        fullResult,
 		OutcomeDigest: outcomeDigest,
 	})
-	if err != nil || len(payload) > maxPageCacheBytes {
+	if err != nil {
+		logPageCacheWarn(logger, "save", "marshal_failed")
+		return
+	}
+	if len(payload) > maxPageCacheBytes {
+		logPageCacheWarn(logger, "save", "payload_too_large")
 		return
 	}
 	tmpRel, ok := randomTempName()
 	if !ok {
+		logPageCacheWarn(logger, "save", "temp_name_failed")
 		return
 	}
 	tmp, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
+		logPageCacheWarn(logger, "save", "open_temp_failed")
 		return
 	}
 	cleanup := func() {
@@ -88,23 +160,29 @@ func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest s
 	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
 		cleanup()
+		logPageCacheWarn(logger, "save", "write_failed")
 		return
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
+		logPageCacheWarn(logger, "save", "close_failed")
 		return
 	}
 	if err := root.Rename(tmpRel, key+".json"); err != nil {
 		cleanup()
+		logPageCacheWarn(logger, "save", "rename_failed")
 	}
 }
 
-func loadPagedGeneration(dir, key string) (sdk.Result, string, bool) {
-	if strings.TrimSpace(dir) == "" || !isValidCacheKey(key) {
+func loadPagedGeneration(dir, key string, logger *slog.Logger) (sdk.Result, string, bool) {
+	if !isValidCacheKey(key) {
 		return sdk.Result{}, "", false
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
+	root, reason := openVerifiedCacheRoot(dir, false)
+	if root == nil {
+		if reason != "not_found" {
+			logPageCacheWarn(logger, "load", reason)
+		}
 		return sdk.Result{}, "", false
 	}
 	defer func() {
@@ -112,6 +190,9 @@ func loadPagedGeneration(dir, key string) (sdk.Result, string, bool) {
 	}()
 	f, err := root.Open(key + ".json")
 	if err != nil {
+		if !os.IsNotExist(err) {
+			logPageCacheWarn(logger, "load", "open_failed")
+		}
 		return sdk.Result{}, "", false
 	}
 	defer func() {
@@ -119,24 +200,29 @@ func loadPagedGeneration(dir, key string) (sdk.Result, string, bool) {
 	}()
 	raw, err := io.ReadAll(io.LimitReader(f, maxPageCacheBytes+1))
 	if err != nil || len(raw) == 0 || len(raw) > maxPageCacheBytes {
+		logPageCacheWarn(logger, "load", "read_failed")
 		return sdk.Result{}, "", false
 	}
 	var cached cachedPagedGeneration
-	if err := json.Unmarshal(raw, &cached); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&cached); err != nil {
+		logPageCacheWarn(logger, "load", "decode_failed")
 		return sdk.Result{}, "", false
 	}
-	if len(cached.Result.Facts) == 0 {
+	if len(cached.Result.Facts) == 0 || !isResumableCacheState(cached.Result.State) {
+		logPageCacheWarn(logger, "load", "invalid_cached_state")
 		return sdk.Result{}, "", false
 	}
 	return cached.Result, cached.OutcomeDigest, true
 }
 
 func deletePagedGeneration(dir, key string) {
-	if strings.TrimSpace(dir) == "" || !isValidCacheKey(key) {
+	if !isValidCacheKey(key) {
 		return
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
+	root, _ := openVerifiedCacheRoot(dir, false)
+	if root == nil {
 		return
 	}
 	defer func() {
@@ -145,14 +231,24 @@ func deletePagedGeneration(dir, key string) {
 	_ = root.Remove(key + ".json")
 }
 
-func sweepExpiredPageCache(dir string, root *os.Root, now time.Time) {
-	entries, err := os.ReadDir(dir)
+func sweepExpiredPageCache(root *os.Root, now time.Time) {
+	dirFile, err := root.Open(".")
+	if err != nil {
+		return
+	}
+	defer func() {
+		_ = dirFile.Close()
+	}()
+	entries, err := dirFile.ReadDir(-1)
 	if err != nil {
 		return
 	}
 	cutoff := now.Add(-pageCacheTTL)
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		name := entry.Name()
+		isCacheFile := strings.HasSuffix(name, ".json")
+		isOrphanTmp := strings.HasPrefix(name, ".page-") && strings.HasSuffix(name, ".tmp")
+		if entry.IsDir() || (!isCacheFile && !isOrphanTmp) {
 			continue
 		}
 		info, err := entry.Info()
@@ -160,7 +256,7 @@ func sweepExpiredPageCache(dir string, root *os.Root, now time.Time) {
 			continue
 		}
 		if info.ModTime().Before(cutoff) {
-			_ = root.Remove(entry.Name())
+			_ = root.Remove(name)
 		}
 	}
 }

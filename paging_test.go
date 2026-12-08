@@ -413,3 +413,33 @@ func TestPaginateResumePinsFactObservedAtToGeneration(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorCacheKey(t *testing.T) {
+	t.Parallel()
+
+	encoded, err := encodePageCursor(pageCursor{
+		Version:      pageCursorVersion,
+		NextPage:     1,
+		TotalFacts:   4,
+		GenerationID: "gen-1",
+		Digest:       "abc123",
+		PageSizes:    []int{2, 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key1, ok := CursorCacheKey("cloudflare:account:acct-1", encoded)
+	if !ok || len(key1) != 64 {
+		t.Fatalf("CursorCacheKey() = (%q, %v), want 64-char hex", key1, ok)
+	}
+	key2, ok := CursorCacheKey("cloudflare:account:acct-2", encoded)
+	if !ok || key2 == key1 {
+		t.Fatalf("different scope produced same key: %q vs %q", key1, key2)
+	}
+	if _, ok := CursorCacheKey("", encoded); ok {
+		t.Fatal("CursorCacheKey(empty scope) = true, want false")
+	}
+	if _, ok := CursorCacheKey("cloudflare:account:acct-1", "invalid!!!"); ok {
+		t.Fatal("CursorCacheKey(bad cursor) = true, want false")
+	}
+}

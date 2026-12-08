@@ -98,6 +98,7 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	var liveCacheScope string
 	var liveMode bool
 	var resumeCacheKey string
+	var cacheHit bool
 	if *sdkStdio {
 		var plan stdioPlan
 		plan, err = parseSDKStdio(stdin)
@@ -108,13 +109,11 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 			emitContinuation = plan.continuation
 			liveMode = plan.liveMode
 			liveCacheScope = plan.claim.Scope.ID
-			var cacheHit bool
 			if liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && emitContinuation != nil && strings.TrimSpace(emitContinuation.Cursor) != "" {
 				if key, ok := collector.CursorCacheKey(liveCacheScope, emitContinuation.Cursor); ok {
 					resumeCacheKey = key
-					if cachedRes, cachedDigest, hit := loadPagedGeneration(cacheDir, key); hit &&
-						cachedRes.Claim.InstanceID == plan.claim.InstanceID &&
-						cachedRes.Claim.Scope.ID == plan.claim.Scope.ID &&
+					if cachedRes, cachedDigest, hit := loadPagedGeneration(cacheDir, key, logger); hit &&
+						claimsEqual(cachedRes.Claim, plan.claim) &&
 						cachedRes.Generation.ID == plan.claim.GenerationID {
 						result = cachedRes
 						outcomeDigest = cachedDigest
@@ -146,9 +145,9 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 		result, page, err = collector.PaginateResult(result, emitProtocol, emitContinuation, int64(limits.MaxPageBytes))
 	}
 	if err == nil && liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && page != nil {
-		if emitContinuation == nil && page.More && page.Cursor != "" {
+		if !cacheHit && page.More && page.Cursor != "" {
 			if key, ok := collector.CursorCacheKey(liveCacheScope, page.Cursor); ok {
-				savePagedGeneration(cacheDir, key, fullResult, outcomeDigest, time.Now().UTC())
+				savePagedGeneration(cacheDir, key, fullResult, outcomeDigest, time.Now().UTC(), logger)
 			}
 		} else if emitContinuation != nil && !page.More && resumeCacheKey != "" {
 			deletePagedGeneration(cacheDir, resumeCacheKey)
