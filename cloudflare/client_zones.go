@@ -5,6 +5,7 @@ package cloudflare
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"sync"
@@ -75,10 +76,23 @@ func (c *Client) collectZones(ctx context.Context, accountID string, filter map[
 	}
 	wg.Wait()
 
+	var firstCanceled error
 	for _, err := range errs {
-		if err != nil {
+		if err == nil {
+			continue
+		}
+		if !errors.Is(err, context.Canceled) {
 			return err
 		}
+		if firstCanceled == nil {
+			firstCanceled = err
+		}
+	}
+	if firstCanceled != nil {
+		return firstCanceled
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	for _, slot := range results {
 		if slot.Partial {

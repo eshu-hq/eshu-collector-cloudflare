@@ -5,6 +5,7 @@ package cloudflare
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/eshu-hq/eshu-sdk/collector/transport"
 )
 
 func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
@@ -21,6 +24,9 @@ func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
 	const zoneCount = 8
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
+	var gateOnce atomic.Bool
+	var gateEnabled atomic.Bool
+	gate := make(chan struct{})
 
 	zonesPayload := make([]map[string]any, 0, zoneCount)
 	for i := range zoneCount {
@@ -45,7 +51,15 @@ func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
 					break
 				}
 			}
-			time.Sleep(25 * time.Millisecond)
+			if gateEnabled.Load() {
+				if cur >= 2 && gateOnce.CompareAndSwap(false, true) {
+					close(gate)
+				}
+				select {
+				case <-gate:
+				case <-r.Context().Done():
+				}
+			}
 			inFlight.Add(-1)
 			writeJSONResponse(t, w, map[string]any{
 				"success": true,
@@ -83,6 +97,7 @@ func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
 	}
 
 	maxInFlight.Store(0)
+	gateEnabled.Store(true)
 	parClient, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1", ZoneConcurrency: 4})
 	if err != nil {
 		t.Fatal(err)
@@ -94,8 +109,8 @@ func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parallel CollectAccount() error = %v", err)
 	}
-	if got := maxInFlight.Load(); got < 2 {
-		t.Fatalf("maxInFlight = %d, want >= 2 concurrent zone workers", got)
+	if got := maxInFlight.Load(); got < 2 || got > 4 {
+		t.Fatalf("maxInFlight = %d, want in [2, 4]", got)
 	}
 	seqSnap.ObservedAt = time.Time{}
 	parSnap.ObservedAt = time.Time{}
@@ -113,35 +128,85 @@ func TestClientCollectsZonesConcurrentlyAndDeterministically(t *testing.T) {
 	}
 }
 
-func TestClientZoneConcurrencyCancelsOnFatalError(t *testing.T) {
+func TestClientZoneConcurrencyPreservesFatalErrorOverSiblingCancel(t *testing.T) {
 	t.Parallel()
 
+	z0Entered := make(chan struct{})
+	z0Canceled := make(chan struct{})
 	zonesPayload := []map[string]any{
 		{"id": "z-0", "name": "z0.example.com", "status": "active"},
 		{"id": "z-1", "name": "z1.example.com", "status": "active"},
 		{"id": "z-2", "name": "z2.example.com", "status": "active"},
-		{"id": "z-3", "name": "z3.example.com", "status": "active"},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/zones":
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": zonesPayload})
+		case "/zones/z-0/settings":
+			close(z0Entered)
+			<-r.Context().Done()
+			close(z0Canceled)
 		case "/zones/z-1/dns_records":
-			w.WriteHeader(http.StatusInternalServerError)
+			<-z0Entered
+			w.WriteHeader(http.StatusUnauthorized)
 		default:
 			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
 		}
 	}))
 	defer srv.Close()
 
-	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1", ZoneConcurrency: 4})
+	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1", ZoneConcurrency: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CollectAccount(context.Background(), CollectAccountRequest{
+	_, err = client.CollectAccount(context.Background(), CollectAccountRequest{
 		AccountID:    "acct-1",
 		RedactionKey: testRedactionKey(t),
-	}); err == nil {
-		t.Fatal("CollectAccount(fatal 500 on z-1) = nil, want error")
+	})
+	if err == nil {
+		t.Fatal("CollectAccount(fatal 401 on z-1) = nil, want error")
+	}
+	select {
+	case <-z0Canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("z-0 sibling request did not observe context cancellation")
+	}
+	var httpErr transport.HTTPError
+	if !errors.As(err, &httpErr) || httpErr.StatusCode != http.StatusUnauthorized || httpErr.Operation != "list_dns_records" {
+		t.Fatalf("err = %v, want HTTPError(401, list_dns_records) preserved over sibling cancel", err)
+	}
+	failure := classifyProviderError(err)
+	if failure.FailureClass() != string(transport.FailureAuthDenied) || !failure.TerminalFailure() {
+		t.Fatalf("classified = (%s, terminal=%v), want auth_denied/terminal", failure.FailureClass(), failure.TerminalFailure())
+	}
+}
+
+func TestClientCollectZonesReturnsParentContextCanceled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/zones" {
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result":  []map[string]any{{"id": "z-0", "name": "z0.example.com", "status": "active"}},
+			})
+			cancel()
+			return
+		}
+		writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
+	}))
+	defer srv.Close()
+
+	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1", ZoneConcurrency: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := AccountSnapshot{AccountID: "acct-1"}
+	err = client.collectZones(ctx, "acct-1", nil, testRedactionKey(t), &snap)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("collectZones(canceled parent ctx) = %v, want context.Canceled", err)
 	}
 }

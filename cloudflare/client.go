@@ -23,8 +23,10 @@ const defaultHTTPTimeout = 30 * time.Second
 
 // ClientConfig configures the read-only Cloudflare REST API v4 client.
 type ClientConfig struct {
-	BaseURL         string
-	Token           string
+	BaseURL string
+	Token   string
+	// HTTPClient executes read-only requests; must be safe for concurrent Do
+	// calls when ZoneConcurrency > 1 (the default *http.Client is safe).
 	HTTPClient      transport.HTTPDoer
 	PerPage         int
 	MaxPages        int
