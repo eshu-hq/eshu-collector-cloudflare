@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -181,26 +182,57 @@ func TestClientZoneConcurrencyPreservesFatalErrorOverSiblingCancel(t *testing.T)
 	}
 }
 
+type cancelOnZonesCloseDoer struct {
+	inner  transport.HTTPDoer
+	cancel context.CancelFunc
+}
+
+func (d cancelOnZonesCloseDoer) Do(req *http.Request) (*http.Response, error) {
+	resp, err := d.inner.Do(req)
+	if err != nil || req.URL.Path != "/zones" {
+		return resp, err
+	}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: d.cancel}
+	return resp, nil
+}
+
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
 func TestClientCollectZonesReturnsParentContextCanceled(t *testing.T) {
 	t.Parallel()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var zoneEndpointCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/zones" {
 			writeJSONResponse(t, w, map[string]any{
 				"success": true,
 				"result":  []map[string]any{{"id": "z-0", "name": "z0.example.com", "status": "active"}},
 			})
-			cancel()
 			return
 		}
+		zoneEndpointCalls.Add(1)
 		writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
 	}))
 	defer srv.Close()
 
-	client, err := NewClient(ClientConfig{BaseURL: srv.URL, Token: "tok-1", ZoneConcurrency: 2})
+	client, err := NewClient(ClientConfig{
+		BaseURL:         srv.URL,
+		Token:           "tok-1",
+		HTTPClient:      cancelOnZonesCloseDoer{inner: srv.Client(), cancel: cancel},
+		ZoneConcurrency: 2,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,5 +240,12 @@ func TestClientCollectZonesReturnsParentContextCanceled(t *testing.T) {
 	err = client.collectZones(ctx, "acct-1", nil, testRedactionKey(t), &snap)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("collectZones(canceled parent ctx) = %v, want context.Canceled", err)
+	}
+	var httpErr transport.HTTPError
+	if errors.As(err, &httpErr) {
+		t.Fatalf("collectZones returned HTTPError %+v, want bare ctx.Err() after /zones succeeded", httpErr)
+	}
+	if got := zoneEndpointCalls.Load(); got != 0 {
+		t.Fatalf("zoneEndpointCalls = %d, want 0 after parent ctx canceled before worker dispatch", got)
 	}
 }
