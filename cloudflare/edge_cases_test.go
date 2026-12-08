@@ -109,7 +109,7 @@ func TestClientCursorFilterOverflowAndDegradations(t *testing.T) {
 					{"id": "z-skip", "name": "skip.example.com", "status": "active"},
 				},
 			})
-		case "/zones/z-keep/settings/ssl", "/zones/z-keep/settings/min_tls_version", "/zones/z-keep/settings/always_use_https":
+		case "/zones/z-keep/settings":
 			w.WriteHeader(http.StatusForbidden)
 		case "/zones/z-keep/dns_records":
 			writeJSONResponse(t, w, map[string]any{
@@ -349,6 +349,7 @@ func TestSourceValidationBudgetsErrorsAndTelemetry(t *testing.T) {
 		Provider:            fp,
 		RedactionKey:        key,
 		Limits:              collector.ResourceUse{MaxRecordsPerClaim: 100, MaxPayloadBytes: 10, ClaimTimeoutSeconds: 30, MaxPageBytes: 4096},
+		Now:                 func() time.Time { return now },
 	})
 	if err != nil {
 		t.Fatal(err)

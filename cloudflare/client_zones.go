@@ -5,7 +5,6 @@ package cloudflare
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"strings"
 
@@ -73,23 +72,22 @@ func (c *Client) buildZoneWithSettings(ctx context.Context, accountID string, z 
 		CorrelationAnchors:  sortedUnique([]string{"dns:" + zName, "zone:" + z.ID}),
 	}
 	zid := z.ID
-	for _, setting := range []struct {
-		op   string
-		path string
-		set  func(json.RawMessage)
-	}{
-		{"get_zone_ssl_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/ssl", func(v json.RawMessage) { obs.TLSMode = strPtrIfNonEmpty(decodeSettingString(v)) }},
-		{"get_zone_min_tls_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/min_tls_version", func(v json.RawMessage) { obs.MinTLSVersion = strPtrIfNonEmpty(decodeSettingString(v)) }},
-		{"get_zone_https_setting", "/zones/" + url.PathEscape(z.ID) + "/settings/always_use_https", func(v json.RawMessage) { obs.AlwaysUseHTTPS = decodeSettingBool(v) }},
-	} {
-		var res apiZoneSetting
-		if err := c.getObject(ctx, setting.op, setting.path, &res); err != nil {
-			if derr := handleDegradedError(accountID, &zid, snap, err); derr != nil {
-				return ZoneObservation{}, derr
-			}
-			continue
+	var settings []apiZoneSetting
+	if err := c.getObject(ctx, "list_zone_settings", "/zones/"+url.PathEscape(z.ID)+"/settings", &settings); err != nil {
+		if derr := handleDegradedError(accountID, &zid, snap, err); derr != nil {
+			return ZoneObservation{}, derr
 		}
-		setting.set(res.Value)
+		return obs, nil
+	}
+	for _, setting := range settings {
+		switch strings.ToLower(strings.TrimSpace(setting.ID)) {
+		case "ssl":
+			obs.TLSMode = strPtrIfNonEmpty(decodeSettingString(setting.Value))
+		case "min_tls_version":
+			obs.MinTLSVersion = strPtrIfNonEmpty(decodeSettingString(setting.Value))
+		case "always_use_https":
+			obs.AlwaysUseHTTPS = decodeSettingBool(setting.Value)
+		}
 	}
 	return obs, nil
 }

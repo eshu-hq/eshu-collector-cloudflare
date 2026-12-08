@@ -19,7 +19,7 @@ Create a scoped Cloudflare API token using only Read permissions for one account
 | Token Scope | Permission | Access | API Endpoints Called |
 |---|---|---|---|
 | Zone | `Zone` | `Read` | `GET /zones?account.id=...` |
-| Zone | `Zone Settings` | `Read` | `GET /zones/{id}/settings/ssl`, `/settings/min_tls_version`, `/settings/always_use_https` |
+| Zone | `Zone Settings` | `Read` | `GET /zones/{id}/settings` (`ssl`, `min_tls_version`, `always_use_https`) |
 | Zone | `DNS` | `Read` | `GET /zones/{id}/dns_records` |
 | Zone | `Zone WAF` | `Read` | `GET /zones/{id}/rulesets`, `GET /zones/{id}/rulesets/{id}` (`http_request_firewall_managed`, `http_request_firewall_custom`, `http_ratelimit`) |
 | Zone | `Origin Rules` | `Read` | `GET /zones/{id}/rulesets/{id}` (`http_request_origin`) |
