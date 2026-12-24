@@ -92,11 +92,11 @@ See [config.example.json](config.example.json) for a full live `--sdk-stdio` req
 
 ## Development verification
 
-This repository pins `go 1.26.11`. On hosts with a newer default Go toolchain, pass `GOTOOLCHAIN=go1.26.11` so `golangci-lint` matches the module toolchain:
+This repository pins `go 1.26.12`. On hosts with a newer default Go toolchain, pass `GOTOOLCHAIN=go1.26.12` so `golangci-lint` matches the module toolchain:
 
 ```bash
-GOTOOLCHAIN=go1.26.11 make ci
-GOTOOLCHAIN=go1.26.11 make pre-push
+GOTOOLCHAIN=go1.26.12 make ci
+GOTOOLCHAIN=go1.26.12 make pre-push
 ```
 
 Contributor setup and repository conventions live in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).

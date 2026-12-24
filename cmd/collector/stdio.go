@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,6 +20,7 @@ import (
 	"github.com/eshu-hq/eshu-collector-cloudflare/grant"
 	"github.com/eshu-hq/eshu-collector-cloudflare/redact"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/stdio"
 	"github.com/eshu-hq/eshu-sdk/collector/transport"
 )
 
@@ -49,22 +49,13 @@ type stdioPlan struct {
 
 func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	var request sdkRequest
-	decoder := json.NewDecoder(stdin)
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&request); err != nil {
-		return stdioPlan{}, fmt.Errorf("decode SDK request: %w", err)
+	if err := stdio.DecodeRequest(stdin, &request); err != nil {
+		return stdioPlan{}, err
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		if err == nil {
-			return stdioPlan{}, fmt.Errorf("decode SDK request: trailing JSON value")
-		}
-		return stdioPlan{}, fmt.Errorf("decode SDK request trailer: %w", err)
+	if err := stdio.RequireProtocol(request.ProtocolVersion, sdk.ProtocolVersionV1Alpha1, collector.ProtocolVersionV1Alpha3); err != nil {
+		return stdioPlan{}, err
 	}
 	protocol := strings.TrimSpace(request.ProtocolVersion)
-	if protocol != sdk.ProtocolVersionV1Alpha1 && protocol != collector.ProtocolVersionV1Alpha3 {
-		return stdioPlan{}, fmt.Errorf("protocol_version %q is unsupported", request.ProtocolVersion)
-	}
 	if request.Continuation != nil && strings.TrimSpace(request.Continuation.Cursor) != "" && protocol != collector.ProtocolVersionV1Alpha3 {
 		return stdioPlan{}, fmt.Errorf("continuation requires protocol_version %q", collector.ProtocolVersionV1Alpha3)
 	}
@@ -451,6 +442,8 @@ func nestedOptionalNumber(config map[string]any, keys ...string) (int, bool, err
 		}
 	}
 	switch number := current.(type) {
+	case nil:
+		return 0, false, nil
 	case float64:
 		if number != float64(int(number)) || number <= 0 {
 			return 0, true, fmt.Errorf("config %q must be a positive integer", strings.Join(keys, "."))

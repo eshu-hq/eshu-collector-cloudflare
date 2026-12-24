@@ -18,6 +18,8 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/stdio"
+	"github.com/eshu-hq/eshu-sdk/collector/transport"
 )
 
 func TestParseSDKStdioValidationAndDerivation(t *testing.T) {
@@ -54,6 +56,29 @@ func TestParseSDKStdioValidationAndDerivation(t *testing.T) {
 	}
 	if plan.claim.ComponentID != collector.ComponentID || plan.limits.MaxRecordsPerClaim != 50 {
 		t.Fatalf("normalized claim/limits unexpected: %+v / %+v", plan.claim, plan.limits)
+	}
+
+	// Padded protocol_version is accepted by stdio.RequireProtocol; unknown fields
+	// and credential-bearing malformed URLs fail closed without leaking secrets.
+	paddedReq, _ := json.Marshal(map[string]any{
+		"protocol_version": "  collector-sdk/v1alpha3  ",
+		"claim":            demoClaim(),
+		"config":           map[string]any{"account_id": "acct-pad"},
+	})
+	paddedPlan, err := parseSDKStdio(bytes.NewReader(paddedReq))
+	if err != nil || paddedPlan.protocol != collector.ProtocolVersionV1Alpha3 {
+		t.Fatalf("padded protocol plan = (%+v, %v), want %q", paddedPlan, err, collector.ProtocolVersionV1Alpha3)
+	}
+	if _, err := parseSDKStdio(strings.NewReader(`{"protocol_version":"collector-sdk/v1alpha1","unknown_field":1}`)); err == nil {
+		t.Fatal("parseSDKStdio(unknown_field) = nil, want error")
+	}
+	const malformedSecret = "cf-secret-must-not-leak"
+	_, badURLErr := transport.ParseBaseURL("cloudflare", "https://user:"+malformedSecret+"@api.cloudflare.com:notaport")
+	if badURLErr == nil {
+		t.Fatal("ParseBaseURL(malformed credential URL) = nil, want error")
+	}
+	if strings.Contains(badURLErr.Error(), malformedSecret) {
+		t.Fatalf("ParseBaseURL leaked credential in error: %v", badURLErr)
 	}
 
 	invalidPayloads := []string{
@@ -164,12 +189,12 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 		}
 	}
 
-	// Digest helpers & timeout path.
-	if got := terminalCause(sdk.Result{}); got != "claim-terminal" {
-		t.Fatalf("terminalCause(empty) = %q, want claim-terminal", got)
+	// SDK stdio terminal helpers & timeout path.
+	if got := stdio.TerminalCause(sdk.Result{}); got != "claim-terminal" {
+		t.Fatalf("TerminalCause(empty) = %q, want claim-terminal", got)
 	}
-	if got := firstLine("line1\nline2"); got != "line1" {
-		t.Fatalf("firstLine = %q, want line1", got)
+	if got := stdio.FirstLine("line1\nline2"); got != "line1" {
+		t.Fatalf("FirstLine = %q, want line1", got)
 	}
 	if _, _, err := runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
 		<-ctx.Done()
@@ -207,9 +232,6 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 	}
 	if err := run([]string{"seed", "--dest", fileDest}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
 		t.Fatal("seed file destination succeeded")
-	}
-	if _, err := stampImage([]byte("apiVersion: eshu.dev/v1alpha1\n"), "ghcr.io/eshu-hq/c@sha256:"+strings.Repeat("a", 64)); err == nil {
-		t.Fatal("stampImage without image line succeeded")
 	}
 }
 
@@ -427,5 +449,36 @@ func TestCheckedInExampleConfigsParse(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join("..", "..", quickPlan.inputPath)); err != nil {
 		t.Fatalf("quickstart-request.json inputPath does not exist: %v", err)
+	}
+}
+
+func TestParseSDKStdioNullAsAbsentAndZoneIDsArrayOnly(t *testing.T) {
+	t.Parallel()
+
+	// JSON null values for optional string, slice, number, and parent map fields
+	// are treated identically to absent fields and fall back to defaults.
+	rawNulls := `{"protocol_version":"collector-sdk/v1alpha3","claim":{"scope":{"id":"cloudflare:account:acct-null","kind":"cloudflare_account"}},"config":{"account_id":null,"account_name":null,"zone_ids":null,"base_url":null,"api_token_env":null,"freshness":{"previousDigest":null},"source":null,"limits":{"maxRecordsPerClaim":null,"maxPayloadBytes":null,"claimTimeoutSeconds":null,"maxPageBytes":null}}}`
+	plan, err := parseSDKStdio(strings.NewReader(rawNulls))
+	if err != nil {
+		t.Fatalf("parseSDKStdio(null optional fields) error = %v", err)
+	}
+	defaults := collector.DefaultResourceUse()
+	if !plan.liveMode || plan.accountID != "acct-null" || plan.accountName != "" || plan.zoneIDs != nil || plan.previousDigest != "" || plan.limits != defaults {
+		t.Fatalf("null optional fields plan = %+v, want defaults with accountID=acct-null", plan)
+	}
+
+	// Nested leaf nulls under non-null parent objects also resolve as absent.
+	rawLeafNulls := `{"protocol_version":"collector-sdk/v1alpha3","claim":{"scope":{"id":"cloudflare:account:acct-leaf","kind":"cloudflare_account"}},"config":{"source":{"input":null,"sourceURI":null,"redactionKeyEnv":null},"limits":null}}`
+	leafPlan, err := parseSDKStdio(strings.NewReader(rawLeafNulls))
+	if err != nil || !leafPlan.liveMode || leafPlan.accountID != "acct-leaf" || leafPlan.limits != defaults {
+		t.Fatalf("leaf null optional fields = (%+v, %v), want live defaults", leafPlan, err)
+	}
+
+	// zone_ids accepts only a JSON array of strings (never CSV strings, objects, booleans, or non-string elements).
+	for _, badZoneIDs := range []string{`"z-1,z-2"`, `{"0":"z-1"}`, `true`, `123`, `["z-1",null]`, `["z-1",42]`} {
+		raw := fmt.Sprintf(`{"protocol_version":"collector-sdk/v1alpha3","config":{"account_id":"acct-1","zone_ids":%s}}`, badZoneIDs)
+		if _, err := parseSDKStdio(strings.NewReader(raw)); err == nil {
+			t.Errorf("parseSDKStdio(zone_ids=%s) = nil, want array-only rejection", badZoneIDs)
+		}
 	}
 }

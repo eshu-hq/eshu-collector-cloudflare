@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Package collector provides the root manifest identity, operator health monitor,
-// and collector-sdk/v1alpha3 result pagination for the standalone Cloudflare
-// collector satellite (github.com/eshu-hq/eshu-collector-cloudflare).
+// Package collector provides the root manifest identity, bounded resource
+// defaults, and collector-sdk/v1alpha3 result pagination for the standalone
+// Cloudflare collector satellite (github.com/eshu-hq/eshu-collector-cloudflare).
 //
 // Root responsibilities:
 //   - Embedded component manifest (ManifestYAML) and identity constants
 //     (ComponentID, CollectorKind, SourceSystem, MetricsPrefix).
-//   - Goroutine-safe health and bounded resource tracking (Monitor, Health,
-//     ResourceUse, DefaultResourceUse).
+//   - Bounded claim resource configuration (ResourceUse, DefaultResourceUse),
+//     tracked at runtime with github.com/eshu-hq/eshu-sdk/collector/health.
 //   - Deterministic v1alpha3 result pagination, stdout byte bounds, and page
 //     continuation cursors (PaginateResult, PagedResult, SplitFacts, PageDigest,
 //     ClampMaxPageBytes, CursorCacheKey).
