@@ -49,12 +49,14 @@ All sanitization runs in [redact/redact.go](../redact/redact.go) before facts en
 
 ## SDK request config fields (`--sdk-stdio`)
 
-Live mode is used when `config.source.input` is unset:
+See [config.example.json](../config.example.json) for a complete live request payload and [examples/quickstart-request.json](../examples/quickstart-request.json) for a fixture-backed request. Live mode is used when `config.source.input` is unset:
 
 - `config.account_id` (string): Cloudflare account ID; optional if `claim.scope.id` uses `cloudflare:account:<account_id>`.
 - `config.account_name` (string, optional): Override display name for the account.
 - `config.zone_ids` (`[]string`, optional): Restrict collection to listed Cloudflare zone IDs.
 - `config.base_url` (string, optional): Override Cloudflare API base URL (defaults to `https://api.cloudflare.com/client/v4`).
+- `config.api_token_env` (string, optional): Environment variable name for the API token; if set, must be `"CLOUDFLARE_API_TOKEN"`.
+- `config.source.redactionKeyEnv` (string, optional): Environment variable name for the HMAC-SHA256 redaction key; if set, must be `"ESHU_CLOUDFLARE_REDACTION_KEY"`.
 - `config.freshness.previousDigest` (string, optional): Prior content digest for unchanged detection.
 - `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim` (default `5000`), `maxPayloadBytes` (default `32768`), `claimTimeoutSeconds` (default `300`), and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom). The Eshu extension host caps one v1alpha3 claim at `DefaultMaxResultPages = 64` pages; `PaginateResult` fails closed with terminal `page-budget-exceeded` before emitting page 0 if the split exceeds 64 pages.
 
