@@ -1,6 +1,8 @@
 # eshu-collector-cloudflare
 
-`eshu-collector-cloudflare` is a standalone, read-only Cloudflare edge collector satellite for Eshu. It runs as an out-of-process `componentType: collector` extension over `collector-sdk/v1alpha3` (with `collector-sdk/v1alpha1` single-shot compatibility), reads Cloudflare account and zone configuration via the Cloudflare REST API v4 or an offline fixture JSON file, strips sensitive expressions and credentials before serialization, and emits typed `eshu-sdk/factschema/cloudflare/v1` facts.
+`eshu-collector-cloudflare` collects read-only configuration from Cloudflare accounts and zones for Eshu. It reads zones, DNS records, WAF rulesets, edge rules, Zero Trust tunnels, Access applications, and Logpush job metadata from either the Cloudflare REST API v4 or an offline JSON fixture, strips sensitive expressions and credentials before serialization, and emits typed facts into Eshu's graph pipeline.
+
+The collector runs out of process as an Eshu collector extension (`componentType: collector`) speaking `collector-sdk/v1alpha3` paged stdio (with `collector-sdk/v1alpha1` single-shot compatibility) and emitting the 8 `cloudflare_*` fact kinds defined in `eshu-sdk/factschema/cloudflare/v1`. See [config.example.json](config.example.json) for a live SDK request configuration, [docs/deployment.md](docs/deployment.md) for Cloudflare API token permissions and Helm wiring, the [Eshu collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md), and the [Eshu SDK wiring guide](https://github.com/eshu-hq/eshu-sdk/blob/main/docs/guides/wire-up-a-collector.md).
 
 ## How collection flows
 
@@ -38,10 +40,23 @@ All 8 kinds are declared in [manifest.yaml](manifest.yaml) with schema version `
 
 ## Run locally
 
-Build or run the fixture smoke path without Cloudflare credentials:
+Run the offline fixture smoke path without Cloudflare credentials:
 
 ```bash
 go run ./cmd/collector --input testdata/complete.json
+```
+
+Run in SDK host stdio mode against the checked-in fixture request ([examples/quickstart-request.json](examples/quickstart-request.json), `collector-sdk/v1alpha3` paged output, no credentials required):
+
+```bash
+go run ./cmd/collector --sdk-stdio < examples/quickstart-request.json
+```
+
+To run against the live Cloudflare REST API v4, copy [config.example.json](config.example.json), fill in your account and zone IDs, and pass credentials via environment variables:
+
+```bash
+CLOUDFLARE_API_TOKEN="<token>" ESHU_CLOUDFLARE_REDACTION_KEY="<redaction-key>" \
+  go run ./cmd/collector --sdk-stdio < config.example.json
 ```
 
 Stamp the binary and manifest into a shared extension directory (container seed mode):
@@ -50,25 +65,29 @@ Stamp the binary and manifest into a shared extension directory (container seed 
 go run ./cmd/collector seed --dest /tmp/collector-seed --image-ref ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-Run in SDK host stdio mode (expects one JSON request on `stdin` matching `collector-sdk/v1alpha3` or `collector-sdk/v1alpha1`):
-
-```bash
-go run ./cmd/collector --sdk-stdio < request.json
-```
-
 Each run writes the SDK result JSON to `stdout` and emits bounded, secret-free operational output on `stderr`:
 
 - Per-claim structured JSON logs (`"msg":"cloudflare claim collected"`, with bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`)
 - `collector health: {...}` containing health state and effective resource bounds
 - `collector metrics: {...}` containing flushed OpenTelemetry `eshu_dp_cloudflare_*` instrument snapshots (counts, sums, and bounded attributes)
 
+## Environment variables
+
+Credentials and redaction secrets are read exclusively from process environment variables. Secret-like keys inside the SDK JSON `config` object (`api_token`, `token`, `api_key`, `secret`, `password`, `redaction_key`) are rejected.
+
+| Variable | Required in live mode | Required in fixture mode | Purpose |
+|---|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | Yes | No | Read-only Bearer token sent to Cloudflare REST API v4 (`https://api.cloudflare.com/client/v4`). Empty/missing or HTTP `401` produces a terminal `auth_denied` SDK failure result. |
+| `ESHU_CLOUDFLARE_REDACTION_KEY` | Yes | No | Deployment-scoped non-blank secret used as the HMAC-SHA256 key for expression, redacted DNS target, and Logpush destination fingerprints. |
+| `COLLECTOR_IMAGE_REF` | No | No | Optional digest-pinned `name@sha256:<64 hex>` stamped into seeded `manifest.yaml` when running `collector seed` without `--image-ref`. |
+
 ## Configuration and deployment
 
-See [docs/deployment.md](docs/deployment.md) for:
+See [config.example.json](config.example.json) for a full live `--sdk-stdio` request payload and [docs/deployment.md](docs/deployment.md) for:
 
-- Environment variables (`CLOUDFLARE_API_TOKEN`, `ESHU_CLOUDFLARE_REDACTION_KEY`)
 - Least-privilege Cloudflare API token permission matrix and graceful `403`/`404` degradation behavior
 - Redaction and share-safety guarantees
+- SDK request `config` schema and page/record bounds
 - Complete Helm `componentExtensionCollector` deployment configuration for Eshu
 
 ## Development verification

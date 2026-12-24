@@ -1,0 +1,26 @@
+{
+  "protocol_version": "collector-sdk/v1alpha3",
+  "claim": {
+    "component_id": "collector-cloudflare",
+    "instance_id": "cloudflare-primary",
+    "collector_kind": "cloudflare",
+    "source_system": "cloudflare",
+    "scope": {
+      "id": "cloudflare:account:acct-example-001",
+      "kind": "cloudflare_account"
+    },
+    "source_run_id": "run-quickstart-001",
+    "generation_id": "generation-quickstart-001",
+    "work_item_id": "work-quickstart-001",
+    "fencing_token": "1",
+    "attempt": 1,
+    "deadline": "2026-12-31T23:59:59Z",
+    "config_handle": "component-config:cloudflare"
+  },
+  "config": {
+    "source": {
+      "input": "testdata/complete.json",
+      "sourceURI": "https://example.invalid/source/cloudflare"
+    }
+  }
+}

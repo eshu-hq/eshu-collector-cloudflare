@@ -1,0 +1,38 @@
+{
+  "protocol_version": "collector-sdk/v1alpha3",
+  "claim": {
+    "component_id": "collector-cloudflare",
+    "instance_id": "cloudflare-primary",
+    "collector_kind": "cloudflare",
+    "source_system": "cloudflare",
+    "scope": {
+      "id": "cloudflare:account:00000000000000000000000000000001",
+      "kind": "cloudflare_account"
+    },
+    "source_run_id": "run-example-001",
+    "generation_id": "generation-example-001",
+    "work_item_id": "work-example-001",
+    "fencing_token": "1",
+    "attempt": 1,
+    "deadline": "2026-12-31T23:59:59Z",
+    "config_handle": "component-config:cloudflare"
+  },
+  "config": {
+    "account_id": "00000000000000000000000000000001",
+    "account_name": "Example Edge Account",
+    "zone_ids": [
+      "00000000000000000000000000000002"
+    ],
+    "base_url": "https://api.cloudflare.com/client/v4",
+    "api_token_env": "CLOUDFLARE_API_TOKEN",
+    "source": {
+      "redactionKeyEnv": "ESHU_CLOUDFLARE_REDACTION_KEY"
+    },
+    "limits": {
+      "maxRecordsPerClaim": 5000,
+      "maxPayloadBytes": 32768,
+      "claimTimeoutSeconds": 300,
+      "maxPageBytes": 4128768
+    }
+  }
+}

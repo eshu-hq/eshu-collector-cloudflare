@@ -390,3 +390,42 @@ func TestRejectEmbeddedConfigSecretsRecursive(t *testing.T) {
 		t.Fatalf("rejectEmbeddedConfigSecrets(safe) = %v, want nil", err)
 	}
 }
+
+func TestCheckedInExampleConfigsParse(t *testing.T) {
+	t.Parallel()
+
+	liveRaw, err := os.ReadFile(filepath.Join("..", "..", "config.example.json"))
+	if err != nil {
+		t.Fatalf("read config.example.json: %v", err)
+	}
+	livePlan, err := parseSDKStdio(bytes.NewReader(liveRaw))
+	if err != nil {
+		t.Fatalf("parseSDKStdio(config.example.json) error = %v", err)
+	}
+	if !livePlan.liveMode || livePlan.protocol != collector.ProtocolVersionV1Alpha3 {
+		t.Fatalf("config.example.json plan = (live=%v, protocol=%q), want live + %q",
+			livePlan.liveMode, livePlan.protocol, collector.ProtocolVersionV1Alpha3)
+	}
+	if livePlan.accountID == "" || len(livePlan.zoneIDs) == 0 || livePlan.baseURL == "" {
+		t.Fatalf("config.example.json missing live fields: %+v", livePlan)
+	}
+
+	quickRaw, err := os.ReadFile(filepath.Join("..", "..", "examples", "quickstart-request.json"))
+	if err != nil {
+		t.Fatalf("read examples/quickstart-request.json: %v", err)
+	}
+	quickPlan, err := parseSDKStdio(bytes.NewReader(quickRaw))
+	if err != nil {
+		t.Fatalf("parseSDKStdio(examples/quickstart-request.json) error = %v", err)
+	}
+	if quickPlan.liveMode || quickPlan.protocol != collector.ProtocolVersionV1Alpha3 {
+		t.Fatalf("quickstart-request.json plan = (live=%v, protocol=%q), want fixture + %q",
+			quickPlan.liveMode, quickPlan.protocol, collector.ProtocolVersionV1Alpha3)
+	}
+	if quickPlan.inputPath != "testdata/complete.json" {
+		t.Fatalf("quickstart-request.json inputPath = %q, want testdata/complete.json", quickPlan.inputPath)
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", quickPlan.inputPath)); err != nil {
+		t.Fatalf("quickstart-request.json inputPath does not exist: %v", err)
+	}
+}
