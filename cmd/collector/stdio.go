@@ -442,6 +442,8 @@ func nestedOptionalNumber(config map[string]any, keys ...string) (int, bool, err
 		}
 	}
 	switch number := current.(type) {
+	case nil:
+		return 0, false, nil
 	case float64:
 		if number != float64(int(number)) || number <= 0 {
 			return 0, true, fmt.Errorf("config %q must be a positive integer", strings.Join(keys, "."))

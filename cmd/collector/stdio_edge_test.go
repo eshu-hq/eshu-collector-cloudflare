@@ -451,3 +451,34 @@ func TestCheckedInExampleConfigsParse(t *testing.T) {
 		t.Fatalf("quickstart-request.json inputPath does not exist: %v", err)
 	}
 }
+
+func TestParseSDKStdioNullAsAbsentAndZoneIDsArrayOnly(t *testing.T) {
+	t.Parallel()
+
+	// JSON null values for optional string, slice, number, and parent map fields
+	// are treated identically to absent fields and fall back to defaults.
+	rawNulls := `{"protocol_version":"collector-sdk/v1alpha3","claim":{"scope":{"id":"cloudflare:account:acct-null","kind":"cloudflare_account"}},"config":{"account_id":null,"account_name":null,"zone_ids":null,"base_url":null,"api_token_env":null,"freshness":{"previousDigest":null},"source":null,"limits":{"maxRecordsPerClaim":null,"maxPayloadBytes":null,"claimTimeoutSeconds":null,"maxPageBytes":null}}}`
+	plan, err := parseSDKStdio(strings.NewReader(rawNulls))
+	if err != nil {
+		t.Fatalf("parseSDKStdio(null optional fields) error = %v", err)
+	}
+	defaults := collector.DefaultResourceUse()
+	if !plan.liveMode || plan.accountID != "acct-null" || plan.accountName != "" || plan.zoneIDs != nil || plan.previousDigest != "" || plan.limits != defaults {
+		t.Fatalf("null optional fields plan = %+v, want defaults with accountID=acct-null", plan)
+	}
+
+	// Nested leaf nulls under non-null parent objects also resolve as absent.
+	rawLeafNulls := `{"protocol_version":"collector-sdk/v1alpha3","claim":{"scope":{"id":"cloudflare:account:acct-leaf","kind":"cloudflare_account"}},"config":{"source":{"input":null,"sourceURI":null,"redactionKeyEnv":null},"limits":null}}`
+	leafPlan, err := parseSDKStdio(strings.NewReader(rawLeafNulls))
+	if err != nil || !leafPlan.liveMode || leafPlan.accountID != "acct-leaf" || leafPlan.limits != defaults {
+		t.Fatalf("leaf null optional fields = (%+v, %v), want live defaults", leafPlan, err)
+	}
+
+	// zone_ids accepts only a JSON array of strings (never CSV strings, objects, booleans, or non-string elements).
+	for _, badZoneIDs := range []string{`"z-1,z-2"`, `{"0":"z-1"}`, `true`, `123`, `["z-1",null]`, `["z-1",42]`} {
+		raw := fmt.Sprintf(`{"protocol_version":"collector-sdk/v1alpha3","config":{"account_id":"acct-1","zone_ids":%s}}`, badZoneIDs)
+		if _, err := parseSDKStdio(strings.NewReader(raw)); err == nil {
+			t.Errorf("parseSDKStdio(zone_ids=%s) = nil, want array-only rejection", badZoneIDs)
+		}
+	}
+}
