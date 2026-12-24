@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Package collector provides the root manifest identity, operator health monitor,
-// and collector-sdk/v1alpha3 result pagination for the Cloudflare collector.
 package collector
 
 import (

@@ -1,6 +1,6 @@
 # Deploying eshu-collector-cloudflare
 
-This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `collector-cloudflare` as an Eshu extension collector.
+This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `collector-cloudflare` as an Eshu extension collector. For the underlying protocol, see Eshu's [collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md) and [community extension authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/extend/community-extension-authoring.md).
 
 ## Environment variables
 
@@ -49,12 +49,18 @@ All sanitization runs in [redact/redact.go](../redact/redact.go) before facts en
 
 ## SDK request config fields (`--sdk-stdio`)
 
+Copy [config.example.json](../config.example.json) as a starting point: it is the inner `config` object below with sanitized placeholder IDs and no secrets. Replace `account_id` (and `zone_ids`, unless you want every zone in the account) with your own values, and keep credentials in the environment variables above — never in this object.
+
 Live mode is used when `config.source.input` is unset:
 
 - `config.account_id` (string): Cloudflare account ID; optional if `claim.scope.id` uses `cloudflare:account:<account_id>`.
 - `config.account_name` (string, optional): Override display name for the account.
 - `config.zone_ids` (`[]string`, optional): Restrict collection to listed Cloudflare zone IDs.
 - `config.base_url` (string, optional): Override Cloudflare API base URL (defaults to `https://api.cloudflare.com/client/v4`).
+- `config.api_token_env` (string, optional): Environment variable holding the API token; if set, it must be `CLOUDFLARE_API_TOKEN`.
+- `config.source.redactionKeyEnv` (string, optional): Environment variable holding the redaction key; if set, it must be `ESHU_CLOUDFLARE_REDACTION_KEY`.
+- `config.source.input` (string, fixture mode only): Path to an offline fixture JSON file. Setting it selects fixture mode instead of live collection.
+- `config.source.sourceURI` (string, optional): Credential-free source URI recorded for the collection; defaults to `config.base_url` in live mode.
 - `config.freshness.previousDigest` (string, optional): Prior content digest for unchanged detection.
 - `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim` (default `5000`), `maxPayloadBytes` (default `32768`), `claimTimeoutSeconds` (default `300`), and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom). The Eshu extension host caps one v1alpha3 claim at `DefaultMaxResultPages = 64` pages; `PaginateResult` fails closed with terminal `page-budget-exceeded` before emitting page 0 if the split exceeds 64 pages.
 

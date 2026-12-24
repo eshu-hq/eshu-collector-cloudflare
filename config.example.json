@@ -1,0 +1,18 @@
+{
+  "account_id": "00000000000000000000000000000000",
+  "account_name": "Example Edge Account",
+  "zone_ids": [
+    "00000000000000000000000000000001"
+  ],
+  "base_url": "https://api.cloudflare.com/client/v4",
+  "api_token_env": "CLOUDFLARE_API_TOKEN",
+  "source": {
+    "redactionKeyEnv": "ESHU_CLOUDFLARE_REDACTION_KEY"
+  },
+  "limits": {
+    "maxRecordsPerClaim": 5000,
+    "maxPayloadBytes": 32768,
+    "claimTimeoutSeconds": 300,
+    "maxPageBytes": 4128768
+  }
+}
