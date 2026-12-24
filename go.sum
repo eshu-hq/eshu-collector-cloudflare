@@ -4,10 +4,10 @@ github.com/buger/jsonparser v1.1.2 h1:frqHqw7otoVbk5M8LlE/L7HTnIq2v9RX6EJ48i9AxJ
 github.com/buger/jsonparser v1.1.2/go.mod h1:6RYKKt7H4d4+iWqouImQ9R2FZql3VbhNgx27UK13J/0=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
 github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XLFGgcrjCOs=
-github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4 h1:sEINyRomi8ME7WdrhrW4fSWX2vn6GmIw1oEOmNT2PYY=
-github.com/eshu-hq/eshu-sdk/collector v0.2.0-rc.4/go.mod h1:PPYMfpF8xIytKCLpAP/1T7bGJzUTc5tboKH1+j8ZK20=
-github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.19.0.20261207163955-65bd5800771f h1:fZmuRqiqtz2aKgTxMAgK/T7TkHgI1x7QRIfviVSTBQ4=
-github.com/eshu-hq/eshu-sdk/factschema v0.1.0-rc.19.0.20261207163955-65bd5800771f/go.mod h1:RMbJDCt4i9vvXxjUISohFwxUXWqVOmKkPTAg/EudUno=
+github.com/eshu-hq/eshu-sdk/collector v0.2.0 h1:rOE/VncwUypjZ/b9364aifBJ2+8yYuxqutb0kqdggwA=
+github.com/eshu-hq/eshu-sdk/collector v0.2.0/go.mod h1:Qk5C32THibALhE9cPtQrQ48S0DAxtStJobU2ApqI2MI=
+github.com/eshu-hq/eshu-sdk/factschema v0.1.0 h1:x6NqBeL+X6+MnP4VY57gSseEnMFAGT6qcPcUkEX1um4=
+github.com/eshu-hq/eshu-sdk/factschema v0.1.0/go.mod h1:4c9IutOBr9AEZWeBx8AJejafz80Cq2vTf2KfIJ7pr/Y=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=
 github.com/go-logr/logr v1.4.4 h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=
 github.com/go-logr/logr v1.4.4/go.mod h1:9T104GzyrTigFIr8wt5mBrctHMim0Nb2HLGrmQ40KvY=

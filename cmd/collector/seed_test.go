@@ -6,14 +6,20 @@ package main
 import (
 	"bytes"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
+	"github.com/eshu-hq/eshu-sdk/collector/seed"
 )
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("stdout write failed")
+}
 
 func TestRunSeedDispatchInstallsBinaryAndManifest(t *testing.T) {
 	t.Parallel()
@@ -39,8 +45,17 @@ func TestRunSeedDispatchInstallsBinaryAndManifest(t *testing.T) {
 	if !bytes.Equal(manifest, collector.ManifestYAML) {
 		t.Fatal("seed without --image-ref rewrote the manifest")
 	}
-	if !strings.HasPrefix(stdout.String(), "seeded ") {
+	if !strings.Contains(stdout.String(), "seeded collector sha256:") || !strings.Contains(stdout.String(), "changed=true") {
 		t.Fatalf("unexpected stdout: %q", stdout.String())
+	}
+
+	// Second install is idempotent (changed=false).
+	var stdout2, stderr2 strings.Builder
+	if err := run([]string{"seed", "--dest", dest}, nil, &stdout2, &stderr2, nil); err != nil {
+		t.Fatalf("second seed dispatch failed: %v", err)
+	}
+	if !strings.Contains(stdout2.String(), "changed=false") {
+		t.Fatalf("second seed stdout = %q, want changed=false", stdout2.String())
 	}
 }
 
@@ -64,7 +79,7 @@ func TestRunSeedStampsDigestPinnedRefAndEnvFallback(t *testing.T) {
 	dest2 := t.TempDir()
 	var stdout2, stderr2 strings.Builder
 	lookup := func(k string) (string, bool) {
-		if k == "COLLECTOR_IMAGE_REF" {
+		if k == seed.ImageRefEnv {
 			return ref + "\n", true
 		}
 		return "", false
@@ -81,7 +96,7 @@ func TestRunSeedStampsDigestPinnedRefAndEnvFallback(t *testing.T) {
 	}
 }
 
-func TestRunSeedRejectsInvalidInputs(t *testing.T) {
+func TestRunSeedRejectsInvalidInputsAndSentinels(t *testing.T) {
 	t.Parallel()
 
 	for _, ref := range []string{
@@ -91,8 +106,9 @@ func TestRunSeedRejectsInvalidInputs(t *testing.T) {
 	} {
 		dest := t.TempDir()
 		var stdout, stderr strings.Builder
-		if err := run([]string{"seed", "--dest", dest, "--image-ref", ref}, nil, &stdout, &stderr, nil); err == nil {
-			t.Fatalf("seed accepted invalid ref %q", ref)
+		err := run([]string{"seed", "--dest", dest, "--image-ref", ref}, nil, &stdout, &stderr, nil)
+		if !errors.Is(err, seed.ErrInvalidImageRef) {
+			t.Fatalf("seed(%q) error = %v, want ErrInvalidImageRef", ref, err)
 		}
 		if _, statErr := os.Stat(filepath.Join(dest, "collector")); !os.IsNotExist(statErr) {
 			t.Fatalf("seed wrote binary for invalid ref %q", ref)
@@ -100,25 +116,23 @@ func TestRunSeedRejectsInvalidInputs(t *testing.T) {
 	}
 
 	var stdout, stderr strings.Builder
-	if err := run([]string{"seed"}, nil, &stdout, &stderr, nil); err == nil {
-		t.Fatal("seed without --dest succeeded")
+	for _, args := range [][]string{
+		{"seed"},
+		{"seed", "--unknown"},
+		{"seed", "--dest", t.TempDir(), "extra"},
+	} {
+		if err := run(args, nil, &stdout, &stderr, nil); !errors.Is(err, seed.ErrUsage) {
+			t.Fatalf("run(%v) error = %v, want ErrUsage", args, err)
+		}
 	}
-	if err := runSeed([]string{"--unknown"}, &stdout, nil); err == nil {
-		t.Fatal("seed unknown flag succeeded")
-	}
-	if err := runSeed([]string{"--dest", t.TempDir(), "extra"}, &stdout, nil); err == nil {
-		t.Fatal("seed positional arg succeeded")
-	}
-}
 
-func TestWriteAtomicFailsClosed(t *testing.T) {
-	t.Parallel()
-
-	target := filepath.Join(t.TempDir(), "manifest.yaml")
-	if err := writeAtomic(target, 0o644, func(io.Writer) error { return errors.New("boom") }); err == nil {
-		t.Fatal("writeAtomic error = nil, want failure")
+	ref := "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("a", 64)
+	if _, err := seed.StampImageRef([]byte("apiVersion: eshu.dev/v1alpha1\n"), ref); !errors.Is(err, seed.ErrManifestImage) {
+		t.Fatalf("StampImageRef(no image) error = %v, want ErrManifestImage", err)
 	}
-	if _, statErr := os.Stat(target); !os.IsNotExist(statErr) {
-		t.Fatal("writeAtomic left partial file")
+
+	// Failing stdout writer propagates error.
+	if err := run([]string{"seed", "--dest", t.TempDir()}, nil, failingWriter{}, &stderr, nil); err == nil {
+		t.Fatal("seed with failing stdout succeeded, want error")
 	}
 }

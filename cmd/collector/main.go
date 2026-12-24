@@ -18,6 +18,9 @@ import (
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
 	"github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/health"
+	"github.com/eshu-hq/eshu-sdk/collector/seed"
+	"github.com/eshu-hq/eshu-sdk/collector/stdio"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 )
 
@@ -46,7 +49,11 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 				return v
 			}
 		}
-		return runSeed(args[1:], stdout, getenv)
+		executable, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("seed: resolve own executable: %w", err)
+		}
+		return seed.Run(args[1:], stdout, getenv, executable, collector.ManifestYAML)
 	}
 	flags := flag.NewFlagSet("collector", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -79,7 +86,7 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	}
 	limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(limits.MaxPageBytes)))
 
-	monitor := collector.NewMonitor()
+	monitor := health.NewMonitor(collector.DefaultResourceUse())
 	reader := sdkmetric.NewManualReader()
 	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 	metrics, metricsErr := cloudflare.NewOTELMetrics(meterProvider)
@@ -156,25 +163,25 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	recordPostPagingTelemetry(context.Background(), metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
 	monitor.SetResource(limits)
 	if err != nil {
-		monitor.ObserveFailure(firstLine(err.Error()))
-		health, resource := monitor.Snapshot()
-		logHealth(stderr, health, resource)
+		monitor.ObserveFailure(stdio.FirstLine(err.Error()))
+		h, resource := monitor.Snapshot()
+		logHealth(stderr, h, resource)
 		return err
 	}
 
 	digest := healthDigest(outcomeDigest, result, page)
 	switch result.State {
 	case sdk.ResultTerminal:
-		monitor.ObserveFailure(terminalCause(result))
+		monitor.ObserveFailure(stdio.TerminalCause(result))
 	case sdk.ResultRetryable:
-		monitor.ObserveRetry(terminalCause(result))
+		monitor.ObserveRetry(stdio.TerminalCause(result))
 	default:
 		if digest != "" {
 			monitor.ObserveSuccess(digest, time.Now().UTC())
 		}
 	}
-	health, resource := monitor.Snapshot()
-	logHealth(stderr, health, resource)
+	h, resource := monitor.Snapshot()
+	logHealth(stderr, h, resource)
 
 	encoder := json.NewEncoder(stdout)
 	if !*sdkStdio && page == nil {
@@ -209,12 +216,22 @@ func runCollectWithTimeout(work func(context.Context) (sdk.Result, string, error
 	}
 }
 
-func logHealth(stderr io.Writer, health collector.Health, resource collector.ResourceUse) {
-	line, err := json.Marshal(map[string]any{"health": health, "resource": resource})
+func logHealth(stderr io.Writer, h health.Health, resource collector.ResourceUse) {
+	line, err := json.Marshal(map[string]any{"health": h, "resource": resource})
 	if err != nil {
 		return
 	}
 	_, _ = fmt.Fprintf(stderr, "collector health: %s\n", line)
+}
+
+func healthDigest(outcomeDigest string, result sdk.Result, page *collector.ResultPage) string {
+	if result.State == sdk.ResultTerminal || result.State == sdk.ResultUnchanged || result.State == sdk.ResultRetryable {
+		return ""
+	}
+	if page != nil && page.More {
+		return ""
+	}
+	return outcomeDigest
 }
 
 func recordPostPagingTelemetry(
@@ -239,7 +256,7 @@ func recordPostPagingTelemetry(
 		return
 	}
 	if result.State == sdk.ResultTerminal {
-		cause := terminalCause(result)
+		cause := stdio.TerminalCause(result)
 		metrics.RecordClaim(ctx, "terminal", cause, elapsed)
 		cloudflare.LogClaimOutcome(logger, ctx, "terminal", cause, 0, 0, elapsed)
 		return

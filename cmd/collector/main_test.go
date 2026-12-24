@@ -101,8 +101,8 @@ func TestFileModeAndUnchangedAndBudgetFailures(t *testing.T) {
 		t.Fatalf("unchanged = (%s, %d)", uRes.State, len(uRes.Facts))
 	}
 	uHealth := stderrHealth(t, uErr.String())
-	if uHealth["last_success_at"] != "0001-01-01T00:00:00Z" {
-		t.Fatalf("unchanged moved last_success_at: %v", uHealth)
+	if _, present := uHealth["last_success_at"]; present {
+		t.Fatalf("unchanged set last_success_at: %v", uHealth)
 	}
 
 	// Budget failure -> ResultTerminal observed in stderr health.

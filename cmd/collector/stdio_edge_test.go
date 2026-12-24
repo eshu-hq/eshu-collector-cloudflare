@@ -18,6 +18,8 @@ import (
 
 	collector "github.com/eshu-hq/eshu-collector-cloudflare"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/stdio"
+	"github.com/eshu-hq/eshu-sdk/collector/transport"
 )
 
 func TestParseSDKStdioValidationAndDerivation(t *testing.T) {
@@ -54,6 +56,29 @@ func TestParseSDKStdioValidationAndDerivation(t *testing.T) {
 	}
 	if plan.claim.ComponentID != collector.ComponentID || plan.limits.MaxRecordsPerClaim != 50 {
 		t.Fatalf("normalized claim/limits unexpected: %+v / %+v", plan.claim, plan.limits)
+	}
+
+	// Padded protocol_version is accepted by stdio.RequireProtocol; unknown fields
+	// and credential-bearing malformed URLs fail closed without leaking secrets.
+	paddedReq, _ := json.Marshal(map[string]any{
+		"protocol_version": "  collector-sdk/v1alpha3  ",
+		"claim":            demoClaim(),
+		"config":           map[string]any{"account_id": "acct-pad"},
+	})
+	paddedPlan, err := parseSDKStdio(bytes.NewReader(paddedReq))
+	if err != nil || paddedPlan.protocol != collector.ProtocolVersionV1Alpha3 {
+		t.Fatalf("padded protocol plan = (%+v, %v), want %q", paddedPlan, err, collector.ProtocolVersionV1Alpha3)
+	}
+	if _, err := parseSDKStdio(strings.NewReader(`{"protocol_version":"collector-sdk/v1alpha1","unknown_field":1}`)); err == nil {
+		t.Fatal("parseSDKStdio(unknown_field) = nil, want error")
+	}
+	const malformedSecret = "cf-secret-must-not-leak"
+	_, badURLErr := transport.ParseBaseURL("cloudflare", "https://user:"+malformedSecret+"@api.cloudflare.com:notaport")
+	if badURLErr == nil {
+		t.Fatal("ParseBaseURL(malformed credential URL) = nil, want error")
+	}
+	if strings.Contains(badURLErr.Error(), malformedSecret) {
+		t.Fatalf("ParseBaseURL leaked credential in error: %v", badURLErr)
 	}
 
 	invalidPayloads := []string{
@@ -164,12 +189,12 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 		}
 	}
 
-	// Digest helpers & timeout path.
-	if got := terminalCause(sdk.Result{}); got != "claim-terminal" {
-		t.Fatalf("terminalCause(empty) = %q, want claim-terminal", got)
+	// SDK stdio terminal helpers & timeout path.
+	if got := stdio.TerminalCause(sdk.Result{}); got != "claim-terminal" {
+		t.Fatalf("TerminalCause(empty) = %q, want claim-terminal", got)
 	}
-	if got := firstLine("line1\nline2"); got != "line1" {
-		t.Fatalf("firstLine = %q, want line1", got)
+	if got := stdio.FirstLine("line1\nline2"); got != "line1" {
+		t.Fatalf("FirstLine = %q, want line1", got)
 	}
 	if _, _, err := runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
 		<-ctx.Done()
@@ -207,9 +232,6 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 	}
 	if err := run([]string{"seed", "--dest", fileDest}, strings.NewReader(""), &out, &errBuf, nil); err == nil {
 		t.Fatal("seed file destination succeeded")
-	}
-	if _, err := stampImage([]byte("apiVersion: eshu.dev/v1alpha1\n"), "ghcr.io/eshu-hq/c@sha256:"+strings.Repeat("a", 64)); err == nil {
-		t.Fatal("stampImage without image line succeeded")
 	}
 }
 
