@@ -4,35 +4,30 @@
 package collector
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	sdkpaging "github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
 // ProtocolVersionV1Alpha3 is the paged collector extension wire contract.
 const ProtocolVersionV1Alpha3 = sdk.ProtocolVersionV1Alpha3
 
 // FailureClassPageBudgetExceeded marks a fact exceeding MaxPageBytes.
-const FailureClassPageBudgetExceeded = "page-budget-exceeded"
-
-const pageCursorVersion = 2
+const FailureClassPageBudgetExceeded = sdkpaging.FailureClassPageBudgetExceeded
 
 const (
 	// DefaultStdoutLimitBytes mirrors the host process runner's default 4 MiB stdout cap.
-	DefaultStdoutLimitBytes = int64(4 * 1024 * 1024)
+	DefaultStdoutLimitBytes = sdkpaging.DefaultStdoutLimitBytes
 	// PageEnvelopeHeadroomBytes reserves space for claim, generation, page, and statuses.
-	PageEnvelopeHeadroomBytes = int64(64 * 1024)
+	PageEnvelopeHeadroomBytes = sdkpaging.PageEnvelopeHeadroomBytes
 	// DefaultMaxPageBytes is DefaultStdoutLimitBytes minus PageEnvelopeHeadroomBytes.
-	DefaultMaxPageBytes = DefaultStdoutLimitBytes - PageEnvelopeHeadroomBytes
+	DefaultMaxPageBytes = sdkpaging.DefaultMaxPageBytes
 	// DefaultMaxResultPages mirrors the Eshu extension host's v1alpha3 per-claim
 	// page reassembly cap (internal/collector/extensionhost.DefaultMaxResultPages).
-	DefaultMaxResultPages = 64
+	DefaultMaxResultPages = sdkpaging.DefaultMaxResultPages
 )
 
 // ResultPage aliases the SDK v1alpha3 page continuation metadata.
@@ -63,54 +58,14 @@ func SplitFacts(facts []sdk.Fact, maxPageBytes int64) ([][]sdk.Fact, error) {
 	return sdk.SplitFacts(facts, maxPageBytes)
 }
 
-// PageDigest computes the order-independent hash of a fact stream's
-// (kind, stable_key, payload) set so payload drift between page calls fails closed.
+// PageDigest computes the payload-inclusive digest of a fact stream via
+// collector/paging so payload drift between page calls fails closed.
 func PageDigest(facts []sdk.Fact) string {
-	parts := make([]string, 0, len(facts))
-	for _, fact := range facts {
-		raw, err := json.Marshal(fact.Payload)
-		payload := string(raw)
-		if err != nil {
-			payload = fmt.Sprintf("marshal-error:%v", err)
-		}
-		parts = append(parts, fact.Kind+"\x00"+fact.StableKey+"\x00"+payload)
+	digest, err := sdkpaging.PageDigest(facts)
+	if err != nil {
+		return ""
 	}
-	sort.Strings(parts)
-	sum := sha256.Sum256([]byte(strings.Join(parts, "\x01")))
-	return hex.EncodeToString(sum[:])
-}
-
-// canonicalFactOrder orders facts deterministically by kind, stable key, then wire JSON.
-func canonicalFactOrder(facts []sdk.Fact) []sdk.Fact {
-	type keyed struct {
-		fact sdk.Fact
-		key  string
-		wire string
-	}
-	ordered := make([]keyed, 0, len(facts))
-	for _, fact := range facts {
-		raw, err := json.Marshal(fact)
-		wire := ""
-		if err == nil {
-			wire = string(raw)
-		}
-		ordered = append(ordered, keyed{
-			fact: fact,
-			key:  fact.Kind + "\x00" + fact.StableKey,
-			wire: wire,
-		})
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if ordered[i].key != ordered[j].key {
-			return ordered[i].key < ordered[j].key
-		}
-		return ordered[i].wire < ordered[j].wire
-	})
-	sorted := make([]sdk.Fact, 0, len(facts))
-	for _, item := range ordered {
-		sorted = append(sorted, item.fact)
-	}
-	return sorted
+	return digest
 }
 
 func countPagedFacts(pages [][]sdk.Fact) int {
@@ -156,7 +111,7 @@ func PaginateResult(result sdk.Result, protocol string, continuation *PageContin
 		}
 		return result, nil, nil
 	}
-	result.Facts = canonicalFactOrder(result.Facts)
+	result.Facts = sdkpaging.CanonicalFactOrder(result.Facts)
 	bound := ClampMaxPageBytes(maxPageBytes)
 	if continuation != nil {
 		return emitResumePage(result, continuation, bound)
@@ -186,7 +141,7 @@ func emitFirstPage(result sdk.Result, pages [][]sdk.Fact) (sdk.Result, *ResultPa
 		sizes = append(sizes, len(page))
 	}
 	cursor, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
+		Version:         sdkpaging.CursorVersion,
 		NextPage:        1,
 		TotalFacts:      total,
 		GenerationID:    result.Generation.ID,
@@ -266,7 +221,7 @@ func emitResumePage(result sdk.Result, continuation *PageContinuation, maxPageBy
 		return result, &ResultPage{PageIndex: index, TotalFacts: cursor.TotalFacts}, nil
 	}
 	next, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
+		Version:         sdkpaging.CursorVersion,
 		NextPage:        index + 1,
 		TotalFacts:      cursor.TotalFacts,
 		GenerationID:    cursor.GenerationID,

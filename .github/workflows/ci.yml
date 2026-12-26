@@ -110,6 +110,7 @@ jobs:
       run-gosec: ${{ github.event_name != 'pull_request' || needs.changes.outputs.go == 'true' || needs.changes.outputs.deps == 'true' || needs.changes.outputs.misc == 'true' || needs.changes.outputs.workflow == 'true' }}
       gosec-fail-on-findings: true
       run-actionlint: ${{ github.event_name != 'pull_request' || needs.changes.outputs.workflow == 'true' }}
+      golangci-lint-version: v2.13.0
       gosec-version: v2.30.0
 
   ci-complete:

@@ -5,57 +5,23 @@ package collector
 
 import (
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
-	"fmt"
 	"strings"
+
+	sdkpaging "github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
-type pageCursor struct {
-	Version         int    `json:"v"`
-	NextPage        int    `json:"next"`
-	TotalFacts      int    `json:"total"`
-	GenerationID    string `json:"gen"`
-	ObservedAtNanos int64  `json:"obs"`
-	FreshnessHint   string `json:"fresh,omitempty"`
-	TrustedDeletion bool   `json:"td,omitempty"`
-	Digest          string `json:"digest"`
-	PageSizes       []int  `json:"sizes"`
-}
+// pageCursor is the versioned continuation token minted between v1alpha3
+// result pages. It aliases the collector/paging cursor so this package keeps
+// only the Cloudflare cache key derivation.
+type pageCursor = sdkpaging.Cursor
 
 func encodePageCursor(cursor pageCursor) (string, error) {
-	raw, err := json.Marshal(cursor)
-	if err != nil {
-		return "", fmt.Errorf("encode page cursor: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(raw), nil
+	return sdkpaging.EncodeCursor(cursor)
 }
 
 func decodePageCursor(encoded string) (pageCursor, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(encoded))
-	if err != nil || len(raw) == 0 {
-		return pageCursor{}, fmt.Errorf("decode page cursor: invalid encoding")
-	}
-	var cursor pageCursor
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&cursor); err != nil {
-		return pageCursor{}, fmt.Errorf("decode page cursor: %w", err)
-	}
-	if cursor.Version != pageCursorVersion {
-		return pageCursor{}, fmt.Errorf("decode page cursor: version %d is unsupported", cursor.Version)
-	}
-	if cursor.NextPage < 1 || cursor.TotalFacts < 1 {
-		return pageCursor{}, fmt.Errorf("decode page cursor: invalid resume position")
-	}
-	if strings.TrimSpace(cursor.GenerationID) == "" {
-		return pageCursor{}, fmt.Errorf("decode page cursor: generation is required")
-	}
-	if strings.TrimSpace(cursor.Digest) == "" {
-		return pageCursor{}, fmt.Errorf("decode page cursor: digest is required")
-	}
-	return cursor, nil
+	return sdkpaging.DecodeCursor(encoded)
 }
 
 // CursorCacheKey derives a deterministic 64-char hex cache key binding a
