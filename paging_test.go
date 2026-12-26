@@ -4,6 +4,7 @@
 package collector
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
+	"github.com/eshu-hq/eshu-sdk/collector/paging"
 )
 
 func testPagingResult(state sdk.ResultState, count int) sdk.Result {
@@ -175,17 +177,28 @@ func TestPaginateRejectsMalformedAndStaleCursors(t *testing.T) {
 		}
 	}
 	// Version skew cursor fails closed.
-	v1Cursor, _ := encodePageCursor(pageCursor{Version: 1, NextPage: 1, TotalFacts: 3, GenerationID: "gen-1", Digest: "d", PageSizes: []int{1, 1, 1}})
+	rawV1, err := json.Marshal(map[string]any{
+		"version":       1,
+		"next_page":     1,
+		"total_facts":   3,
+		"generation_id": "gen-1",
+		"digest":        "d",
+		"page_sizes":    []int{1, 1, 1},
+	})
+	if err != nil {
+		t.Fatalf("marshal version-skew cursor: %v", err)
+	}
+	v1Cursor := base64.RawURLEncoding.EncodeToString(rawV1)
 	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: v1Cursor}, int64(factSize+10)); err == nil || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("expected version rejection, got %v", err)
 	}
 	// Out-of-bounds NextPage fails closed.
-	oobCursor, _ := encodePageCursor(pageCursor{Version: pageCursorVersion, NextPage: 9, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{1, 1, 1}})
+	oobCursor, _ := encodePageCursor(pageCursor{Version: paging.CursorVersion, NextPage: 9, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{1, 1, 1}})
 	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: oobCursor}, int64(factSize+10)); err == nil {
 		t.Fatal("expected out-of-bounds NextPage rejection")
 	}
 	// Non-positive page size inside cursor fails closed.
-	zeroSizeCursor, _ := encodePageCursor(pageCursor{Version: pageCursorVersion, NextPage: 1, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{0, 3}})
+	zeroSizeCursor, _ := encodePageCursor(pageCursor{Version: paging.CursorVersion, NextPage: 1, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{0, 3}})
 	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: zeroSizeCursor}, int64(factSize+10)); err == nil {
 		t.Fatal("expected empty pinned page rejection")
 	}
@@ -325,7 +338,7 @@ func TestPaginateRejectsExceedingHostMaxResultPages(t *testing.T) {
 		sizes[i] = 1
 	}
 	oversizedCursor, err := encodePageCursor(pageCursor{
-		Version:         pageCursorVersion,
+		Version:         paging.CursorVersion,
 		NextPage:        1,
 		TotalFacts:      len(input.Facts),
 		GenerationID:    input.Generation.ID,
@@ -418,7 +431,7 @@ func TestCursorCacheKey(t *testing.T) {
 	t.Parallel()
 
 	encoded, err := encodePageCursor(pageCursor{
-		Version:      pageCursorVersion,
+		Version:      paging.CursorVersion,
 		NextPage:     1,
 		TotalFacts:   4,
 		GenerationID: "gen-1",
@@ -441,5 +454,19 @@ func TestCursorCacheKey(t *testing.T) {
 	}
 	if _, ok := CursorCacheKey("cloudflare:account:acct-1", "invalid!!!"); ok {
 		t.Fatal("CursorCacheKey(bad cursor) = true, want false")
+	}
+}
+
+func TestPageDigestMatchesSDKPagingDigest(t *testing.T) {
+	t.Parallel()
+
+	input := testPagingResult(sdk.ResultComplete, 2)
+	got := PageDigest(input.Facts)
+	want, err := paging.PageDigest(input.Facts)
+	if err != nil {
+		t.Fatalf("paging.PageDigest() error = %v", err)
+	}
+	if got != want {
+		t.Fatalf("PageDigest() = %q, want SDK digest %q", got, want)
 	}
 }

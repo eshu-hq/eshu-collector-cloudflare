@@ -6,6 +6,8 @@ package redact
 import (
 	"strings"
 	"testing"
+
+	sdkredact "github.com/eshu-hq/eshu-sdk/collector/redact"
 )
 
 func testKey(t *testing.T) Key {
@@ -311,3 +313,25 @@ func TestClassifyDNSTargetMXAndSRV(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyAndValueAliasSDKRedact(t *testing.T) {
+	t.Parallel()
+
+	key := testKey(t)
+	assertSDKKey(key)
+	if key.IsZero() {
+		t.Fatal("SDK key alias is zero, want material")
+	}
+	got := String("sensitive-value", "reason", "source", key)
+	assertSDKValue(got)
+	if got.Marker == "" || got.Reason == "" || got.Source == "" {
+		t.Fatalf("SDK value alias = %+v, want marker/reason/source", got)
+	}
+	if markerPrefix != sdkredact.Prefix {
+		t.Fatalf("markerPrefix = %q, want SDK prefix %q", markerPrefix, sdkredact.Prefix)
+	}
+}
+
+func assertSDKKey(_ sdkredact.Key) {}
+
+func assertSDKValue(_ sdkredact.Value) {}

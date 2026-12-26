@@ -1,16 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Package redact provides keyed HMAC-SHA256 fingerprinting and URL/DNS
-// sanitization so Cloudflare collector payloads never persist raw secrets,
-// credentials, WAF/edge rule expressions, or credentialed endpoints.
 package redact
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -18,10 +11,34 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	sdkredact "github.com/eshu-hq/eshu-sdk/collector/redact"
 )
 
+// Key holds deployment-scoped secret material used to compute deterministic
+// keyed HMAC-SHA256 redaction markers.
+type Key = sdkredact.Key
+
+// Value is a deterministic non-secret redaction marker with classification metadata.
+type Value = sdkredact.Value
+
+// NewKey constructs a redaction key from non-blank secret material.
+func NewKey(material []byte) (Key, error) {
+	return sdkredact.NewKey(material)
+}
+
+// String computes a keyed HMAC-SHA256 marker for raw under reason and source.
+func String(raw, reason, source string, key Key) Value {
+	return sdkredact.String(raw, reason, source, key)
+}
+
+// Bytes computes a keyed HMAC-SHA256 marker over raw bytes with length framing.
+func Bytes(raw []byte, reason, source string, key Key) Value {
+	return sdkredact.Bytes(raw, reason, source, key)
+}
+
 const (
-	markerPrefix = "redacted:hmac-sha256:"
+	markerPrefix = sdkredact.Prefix
 	unknown      = "unknown"
 )
 
@@ -29,50 +46,6 @@ var (
 	awsRegionPattern = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`)
 	secretIndicators = regexp.MustCompile(`(?i)(token|secret|password|passwd|credential|api[_-]?key|access[_-]?key|private[_-]?key|authorization|bearer\s+|signature|sig=)`)
 )
-
-// Key holds deployment-scoped secret material used to compute deterministic
-// keyed HMAC-SHA256 redaction markers.
-type Key struct {
-	material []byte
-}
-
-// NewKey constructs a redaction key from non-blank secret material.
-func NewKey(material []byte) (Key, error) {
-	if len(strings.TrimSpace(string(material))) == 0 {
-		return Key{}, fmt.Errorf("redaction key material must not be blank")
-	}
-	copied := make([]byte, len(material))
-	copy(copied, material)
-	return Key{material: copied}, nil
-}
-
-// IsZero reports whether the key has no material.
-func (k Key) IsZero() bool {
-	return len(k.material) == 0
-}
-
-// Value is a deterministic non-secret redaction marker with classification metadata.
-type Value struct {
-	Marker string `json:"marker"`
-	Reason string `json:"reason"`
-	Source string `json:"source"`
-}
-
-// String computes a keyed HMAC-SHA256 marker for raw under reason and source.
-func String(raw, reason, source string, key Key) Value {
-	return Bytes([]byte(raw), reason, source, key)
-}
-
-// Bytes computes a keyed HMAC-SHA256 marker over raw bytes with length framing.
-func Bytes(raw []byte, reason, source string, key Key) Value {
-	normalizedReason := normalizeContext(reason)
-	normalizedSource := normalizeContext(source)
-	return Value{
-		Marker: marker(raw, normalizedReason, normalizedSource, key),
-		Reason: normalizedReason,
-		Source: normalizedSource,
-	}
-}
 
 // ExpressionFingerprint hashes a WAF or edge rule match expression into a
 // deterministic marker without retaining the raw expression.
@@ -341,32 +314,4 @@ func LooksSecretLike(value string) bool {
 		return true
 	}
 	return strings.Contains(trimmed, "://") && strings.Contains(trimmed, "@")
-}
-
-func marker(raw []byte, reason, source string, key Key) string {
-	sum := hmac.New(sha256.New, key.material)
-	writeField(sum, []byte("redact.v1"))
-	writeField(sum, []byte(reason))
-	writeField(sum, []byte(source))
-	writeField(sum, raw)
-	return markerPrefix + hex.EncodeToString(sum.Sum(nil))
-}
-
-func normalizeContext(value string) string {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return unknown
-	}
-	return trimmed
-}
-
-type fieldWriter interface {
-	Write([]byte) (int, error)
-}
-
-func writeField(writer fieldWriter, value []byte) {
-	var length [8]byte
-	binary.BigEndian.PutUint64(length[:], uint64(len(value)))
-	_, _ = writer.Write(length[:])
-	_, _ = writer.Write(value)
 }

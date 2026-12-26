@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2025-2026 eshu-hq
 
-// Command collector runs the standalone Cloudflare edge collector satellite.
 package main
 
 import (
