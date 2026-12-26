@@ -6,6 +6,7 @@ package collector
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -176,31 +177,30 @@ func TestPaginateRejectsMalformedAndStaleCursors(t *testing.T) {
 			t.Errorf("expected rejection for bad cursor %q", bad)
 		}
 	}
-	// Version skew cursor fails closed.
-	rawV1, err := json.Marshal(map[string]any{
-		"version":       1,
-		"next_page":     1,
-		"total_facts":   3,
-		"generation_id": "gen-1",
-		"digest":        "d",
-		"page_sizes":    []int{1, 1, 1},
-	})
-	if err != nil {
-		t.Fatalf("marshal version-skew cursor: %v", err)
+	marshalRawCursor := func(payload any) string {
+		t.Helper()
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("marshal raw cursor: %v", err)
+		}
+		return base64.RawURLEncoding.EncodeToString(b)
 	}
-	v1Cursor := base64.RawURLEncoding.EncodeToString(rawV1)
-	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: v1Cursor}, int64(factSize+10)); err == nil || !strings.Contains(err.Error(), "unsupported") {
+	// Version skew cursor fails closed.
+	v1Cursor := marshalRawCursor(map[string]any{
+		"version": 1, "next_page": 1, "total_facts": 3, "generation_id": "gen-1", "digest": "d", "page_sizes": []int{1, 1, 1},
+	})
+	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: v1Cursor}, int64(factSize+10)); err == nil || !errors.Is(err, paging.ErrInvalidCursor) || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("expected version rejection, got %v", err)
 	}
-	// Out-of-bounds NextPage fails closed.
-	oobCursor, _ := encodePageCursor(pageCursor{Version: paging.CursorVersion, NextPage: 9, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{1, 1, 1}})
-	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: oobCursor}, int64(factSize+10)); err == nil {
-		t.Fatal("expected out-of-bounds NextPage rejection")
+	// Out-of-bounds NextPage fails closed on wire decode (not blank cursor).
+	oobCursor := marshalRawCursor(pageCursor{Version: paging.CursorVersion, NextPage: 9, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{1, 1, 1}})
+	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: oobCursor}, int64(factSize+10)); err == nil || !errors.Is(err, paging.ErrInvalidCursor) || !strings.Contains(err.Error(), "out of range") {
+		t.Fatalf("expected out-of-bounds NextPage rejection, got %v", err)
 	}
-	// Non-positive page size inside cursor fails closed.
-	zeroSizeCursor, _ := encodePageCursor(pageCursor{Version: paging.CursorVersion, NextPage: 1, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{0, 3}})
-	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: zeroSizeCursor}, int64(factSize+10)); err == nil {
-		t.Fatal("expected empty pinned page rejection")
+	// Non-positive page size inside cursor fails closed on wire decode.
+	zeroSizeCursor := marshalRawCursor(pageCursor{Version: paging.CursorVersion, NextPage: 1, TotalFacts: 3, GenerationID: "gen-1", Digest: PageDigest(input.Facts), PageSizes: []int{0, 3}})
+	if _, _, err := PaginateResult(input, ProtocolVersionV1Alpha3, &PageContinuation{Cursor: zeroSizeCursor}, int64(factSize+10)); err == nil || !errors.Is(err, paging.ErrInvalidCursor) || !strings.Contains(err.Error(), "must be positive") {
+		t.Fatalf("expected empty pinned page rejection, got %v", err)
 	}
 }
 
