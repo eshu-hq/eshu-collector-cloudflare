@@ -322,10 +322,22 @@ func TestKeyAndValueAliasSDKRedact(t *testing.T) {
 	if key.IsZero() {
 		t.Fatal("SDK key alias is zero, want material")
 	}
-	got := String("sensitive-value", "reason", "source", key)
-	assertSDKValue(got)
-	if got.Marker == "" || got.Reason == "" || got.Source == "" {
-		t.Fatalf("SDK value alias = %+v, want marker/reason/source", got)
+
+	// Pin frozen base-commit HMAC-SHA256 markers recorded from origin/main so
+	// any framing or domain-separator drift in collector/redact fails loudly.
+	const wantSecretMarker = "redacted:hmac-sha256:3be6bf925fa85ced093c349883d23c08feae2aed8a116299075ca1fdafa6ef7b"
+	const wantEmptyMarker = "redacted:hmac-sha256:af070014eb04b2625f875fc5496a8aa38c04303e6f580a0f40194969260ff42b"
+
+	gotStr := String("secret", "reason", "source", key)
+	assertSDKValue(gotStr)
+	if want := (Value{Marker: wantSecretMarker, Reason: "reason", Source: "source"}); gotStr != want {
+		t.Fatalf("String(secret) = %+v, want frozen base %+v", gotStr, want)
+	}
+	if gotBytes := Bytes([]byte("secret"), "reason", "source", key); gotBytes != gotStr {
+		t.Fatalf("Bytes(secret) = %+v, want %+v", gotBytes, gotStr)
+	}
+	if gotEmpty := String("", "reason", "source", key); gotEmpty.Marker != wantEmptyMarker {
+		t.Fatalf("String(empty).Marker = %q, want frozen base %q", gotEmpty.Marker, wantEmptyMarker)
 	}
 	if markerPrefix != sdkredact.Prefix {
 		t.Fatalf("markerPrefix = %q, want SDK prefix %q", markerPrefix, sdkredact.Prefix)

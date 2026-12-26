@@ -232,7 +232,7 @@ func TestPaginateOversizeFactAndNonPageableStates(t *testing.T) {
 	// Zero page bound with non-empty facts exercises effectivePageBound(0) and ResultComplete empty statuses.
 	complete := testPagingResult(sdk.ResultComplete, 2)
 	complete.Statuses = nil
-	complete.Facts[1].StableKey = complete.Facts[0].StableKey // exercises tie-breaker in canonicalFactOrder
+	complete.Facts[1].StableKey = complete.Facts[0].StableKey // exercises tie-breaker in sdkpaging.CanonicalFactOrder
 	complete.Facts[1].Kind = complete.Facts[0].Kind
 	res, page, err = PaginateResult(complete, ProtocolVersionV1Alpha3, nil, 0)
 	if err != nil || page == nil || page.TotalFacts != 2 {
