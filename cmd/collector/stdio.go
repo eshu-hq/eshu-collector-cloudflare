@@ -22,17 +22,13 @@ import (
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/stdio"
 	"github.com/eshu-hq/eshu-sdk/collector/transport"
+	"go.opentelemetry.io/otel/trace"
 )
 
-type sdkRequest struct {
-	ProtocolVersion string                      `json:"protocol_version"`
-	Claim           sdk.Claim                   `json:"claim"`
-	Contract        sdk.Contract                `json:"contract"`
-	Config          map[string]any              `json:"config,omitempty"`
-	Continuation    *collector.PageContinuation `json:"continuation,omitempty"`
-}
+type sdkRequest = sdk.Request
 
 type stdioPlan struct {
+	request        sdk.Request
 	inputPath      string
 	sourceURI      string
 	previousDigest string
@@ -59,6 +55,14 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 	if request.Continuation != nil && strings.TrimSpace(request.Continuation.Cursor) != "" && protocol != collector.ProtocolVersionV1Alpha3 {
 		return stdioPlan{}, fmt.Errorf("continuation requires protocol_version %q", collector.ProtocolVersionV1Alpha3)
 	}
+	if request.TraceContext != nil {
+		if protocol != collector.ProtocolVersionV1Alpha3 {
+			return stdioPlan{}, fmt.Errorf("trace_context requires protocol_version %q", collector.ProtocolVersionV1Alpha3)
+		}
+		if err := request.TraceContext.Validate(); err != nil {
+			return stdioPlan{}, err
+		}
+	}
 	if err := rejectEmbeddedConfigSecrets(request.Config); err != nil {
 		return stdioPlan{}, err
 	}
@@ -67,6 +71,8 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 		return stdioPlan{}, err
 	}
 	claim := normalizeClaimDefaults(request.Claim)
+	request.ProtocolVersion = protocol
+	request.Claim = claim
 	previousDigest, _, err := nestedOptionalString(request.Config, "freshness", "previousDigest")
 	if err != nil {
 		return stdioPlan{}, err
@@ -80,6 +86,7 @@ func parseSDKStdio(stdin io.Reader) (stdioPlan, error) {
 		return stdioPlan{}, err
 	}
 	plan := stdioPlan{
+		request:        request,
 		claim:          claim,
 		protocol:       protocol,
 		continuation:   request.Continuation,
@@ -154,7 +161,7 @@ func parseLiveStdioPlan(plan stdioPlan, config map[string]any, sourceURI string,
 	return plan, nil
 }
 
-func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string) (string, bool), metrics cloudflare.MetricsRecorder, logger *slog.Logger) (sdk.Result, string, error) {
+func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string) (string, bool), metrics cloudflare.MetricsRecorder, logger *slog.Logger, tracerProvider trace.TracerProvider) (sdk.Result, string, error) {
 	resumedPage := plan.continuation != nil && strings.TrimSpace(plan.continuation.Cursor) != ""
 	if !plan.liveMode {
 		return collectFilePlan(ctx, plan.inputPath, plan.sourceURI, plan.previousDigest, plan.claim, plan.limits, metrics, logger, resumedPage)
@@ -179,9 +186,10 @@ func collectStdioPlan(ctx context.Context, plan stdioPlan, lookupEnv func(string
 		return sdk.Result{}, "", err
 	}
 	client, err := cloudflare.NewClient(cloudflare.ClientConfig{
-		BaseURL:    plan.baseURL,
-		Token:      token,
-		MaxRecords: clientMaxRecordsForLimits(plan.limits),
+		BaseURL:        plan.baseURL,
+		Token:          token,
+		MaxRecords:     clientMaxRecordsForLimits(plan.limits),
+		TracerProvider: tracerProvider,
 	})
 	if err != nil {
 		return sdk.Result{}, "", err

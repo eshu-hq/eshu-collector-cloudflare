@@ -17,6 +17,10 @@ import (
 
 	"github.com/eshu-hq/eshu-collector-cloudflare/redact"
 	"github.com/eshu-hq/eshu-sdk/collector/transport"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const defaultHTTPTimeout = 30 * time.Second
@@ -32,6 +36,7 @@ type ClientConfig struct {
 	MaxPages        int
 	MaxRecords      int
 	ZoneConcurrency int
+	TracerProvider  trace.TracerProvider
 }
 
 // Client is a bounded read-only Cloudflare REST API v4 HTTP client.
@@ -43,6 +48,7 @@ type Client struct {
 	maxPages        int
 	maxRecords      int
 	zoneConcurrency int
+	tracer          trace.Tracer
 }
 
 type endpointDegradedError struct {
@@ -121,6 +127,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if zoneConcurrency > MaxZoneConcurrency {
 		zoneConcurrency = MaxZoneConcurrency
 	}
+	tp := cfg.TracerProvider
+	if tp == nil {
+		tp = otel.GetTracerProvider()
+	}
 	return &Client{
 		baseURL:         base,
 		token:           token,
@@ -129,6 +139,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		maxPages:        maxPages,
 		maxRecords:      maxRecords,
 		zoneConcurrency: zoneConcurrency,
+		tracer:          tp.Tracer(InstrumentationName),
 	}, nil
 }
 
@@ -271,6 +282,17 @@ func (c *Client) getObject(ctx context.Context, operation, endpointPath string, 
 }
 
 func (c *Client) doGet(ctx context.Context, operation, endpointPath string, query url.Values) (apiEnvelope, error) {
+	ctx, span := c.tracer.Start(
+		ctx,
+		SpanAPI,
+		trace.WithSpanKind(trace.SpanKindClient),
+		trace.WithAttributes(
+			attribute.String("cloudflare.operation", operation),
+			attribute.String("http.request.method", http.MethodGet),
+		),
+	)
+	defer span.End()
+
 	var env apiEnvelope
 	err := transport.DoJSON(ctx, transport.JSONRequest{
 		Provider:  "cloudflare",
@@ -308,7 +330,30 @@ func (c *Client) doGet(ctx context.Context, operation, endpointPath string, quer
 			return nil
 		},
 	})
+	recordAPISpanOutcome(span, err)
 	return env, err
+}
+
+func recordAPISpanOutcome(span trace.Span, err error) {
+	if err == nil {
+		span.SetAttributes(attribute.String("cloudflare.outcome", "ok"))
+		return
+	}
+	var degraded *endpointDegradedError
+	if errors.As(err, &degraded) {
+		span.SetAttributes(
+			attribute.String("cloudflare.outcome", "degraded"),
+			attribute.String("cloudflare.warning_kind", degraded.warningKind),
+			attribute.Int("http.response.status_code", degraded.status),
+		)
+		return
+	}
+	var httpErr transport.HTTPError
+	if errors.As(err, &httpErr) && httpErr.StatusCode > 0 {
+		span.SetAttributes(attribute.Int("http.response.status_code", httpErr.StatusCode))
+	}
+	span.SetAttributes(attribute.String("cloudflare.outcome", "error"))
+	span.SetStatus(codes.Error, "cloudflare api request failed")
 }
 
 func classifyHTTPResponse(resp *http.Response, operation, endpointPath string) error {

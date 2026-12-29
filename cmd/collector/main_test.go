@@ -41,33 +41,6 @@ func stderrHealth(t *testing.T, stderr string) map[string]any {
 	return h
 }
 
-type parsedMetricsEnvelope struct {
-	Metrics []struct {
-		Name   string `json:"name"`
-		Points []struct {
-			Attributes map[string]string `json:"attributes"`
-			Value      *int64            `json:"value"`
-			Count      *uint64           `json:"count"`
-			Sum        *float64          `json:"sum"`
-		} `json:"points"`
-	} `json:"metrics"`
-}
-
-func stderrMetrics(t *testing.T, stderr string) parsedMetricsEnvelope {
-	t.Helper()
-	for _, line := range strings.Split(stderr, "\n") {
-		if payload, ok := strings.CutPrefix(line, "collector metrics: "); ok {
-			var decoded parsedMetricsEnvelope
-			if err := json.Unmarshal([]byte(payload), &decoded); err != nil {
-				t.Fatalf("decode metrics JSON: %v", err)
-			}
-			return decoded
-		}
-	}
-	t.Fatalf("no collector metrics line in stderr: %q", stderr)
-	return parsedMetricsEnvelope{}
-}
-
 func TestFileModeAndUnchangedAndBudgetFailures(t *testing.T) {
 	t.Parallel()
 
@@ -199,22 +172,22 @@ func TestStdioLiveModeAuthPartialRateLimitAndSecretGuards(t *testing.T) {
 	if authRes.State != sdk.ResultTerminal || authRes.Statuses[0].FailureClass != "auth_denied" {
 		t.Fatalf("missing token result = %+v", authRes)
 	}
-	noTokMetrics := stderrMetrics(t, noTokErr.String())
+	if authRes.Telemetry == nil {
+		t.Fatalf("missing token path omitted Result.Telemetry")
+	}
 	foundMissingTokMetric := false
-	for _, m := range noTokMetrics.Metrics {
-		if m.Name != "eshu_dp_cloudflare_claims_total" {
-			continue
-		}
-		for _, pt := range m.Points {
-			if pt.Attributes["outcome"] == "terminal" && pt.Attributes["failure_class"] == "auth_denied" && pt.Value != nil && *pt.Value == 1 {
-				foundMissingTokMetric = true
-			}
+	for _, c := range authRes.Telemetry.Counters {
+		if c.Name == "eshu_dp_cloudflare_claims_total" &&
+			c.Labels["outcome"] == "terminal" &&
+			c.Labels["failure_class"] == "auth_denied" &&
+			c.Value == 1 {
+			foundMissingTokMetric = true
 		}
 	}
 	if !foundMissingTokMetric {
-		t.Fatalf("missing token path omitted terminal/auth_denied claims_total: %+v", noTokMetrics)
+		t.Fatalf("missing token path omitted terminal/auth_denied claims_total: %+v", authRes.Telemetry)
 	}
-	if !strings.Contains(noTokErr.String(), `"msg":"cloudflare claim collected"`) || !strings.Contains(noTokErr.String(), `"failure_class":"auth_denied"`) {
+	if !strings.Contains(noTokErr.String(), `"message":"cloudflare claim collected"`) || !strings.Contains(noTokErr.String(), `"failure_class":"auth_denied"`) {
 		t.Fatalf("missing token path omitted claim log:\n%s", noTokErr.String())
 	}
 
@@ -255,29 +228,34 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 	if err := run([]string{"--input", fixture}, strings.NewReader(""), &out, &errBuf, nil); err != nil {
 		t.Fatalf("run(--input) error = %v", err)
 	}
+	if strings.Contains(errBuf.String(), "collector metrics:") {
+		t.Fatalf("stderr unexpectedly contains collector metrics dump:\n%s", errBuf.String())
+	}
 
-	emitted := stderrMetrics(t, errBuf.String())
-	seen := make(map[string]int, len(emitted.Metrics))
-	var claimsTotal int64
-	var factsTotal int64
+	var res sdk.Result
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("decode result: %v", err)
+	}
+	if res.Telemetry == nil {
+		t.Fatalf("production run missing Result.Telemetry")
+	}
+	seen := make(map[string]int)
+	var claimsTotal float64
+	var factsTotal float64
 	var durationCount uint64
-	for _, m := range emitted.Metrics {
-		seen[m.Name] = len(m.Points)
-		for _, pt := range m.Points {
-			switch m.Name {
-			case "eshu_dp_cloudflare_claims_total":
-				if pt.Value != nil {
-					claimsTotal += *pt.Value
-				}
-			case "eshu_dp_cloudflare_facts_emitted_total":
-				if pt.Value != nil {
-					factsTotal += *pt.Value
-				}
-			case "eshu_dp_cloudflare_claim_duration_seconds":
-				if pt.Count != nil {
-					durationCount += *pt.Count
-				}
-			}
+	for _, c := range res.Telemetry.Counters {
+		seen[c.Name]++
+		switch c.Name {
+		case "eshu_dp_cloudflare_claims_total":
+			claimsTotal += c.Value
+		case "eshu_dp_cloudflare_facts_emitted_total":
+			factsTotal += c.Value
+		}
+	}
+	for _, h := range res.Telemetry.Histograms {
+		seen[h.Name]++
+		if h.Name == "eshu_dp_cloudflare_claim_duration_seconds" {
+			durationCount += h.Count
 		}
 	}
 	for _, want := range []string{
@@ -286,17 +264,17 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 		"eshu_dp_cloudflare_claim_duration_seconds",
 	} {
 		if seen[want] == 0 {
-			t.Errorf("production run missing OTel metric %q in stderr collector metrics (seen: %v)", want, seen)
+			t.Errorf("production run missing OTel metric %q in Result.Telemetry (seen: %v)", want, seen)
 		}
 	}
 	if claimsTotal != 1 || factsTotal != 12 || durationCount != 1 {
-		t.Fatalf("unexpected metric totals: claims=%d facts=%d durationCount=%d", claimsTotal, factsTotal, durationCount)
+		t.Fatalf("unexpected metric totals: claims=%.0f facts=%.0f durationCount=%d", claimsTotal, factsTotal, durationCount)
 	}
-	if !strings.Contains(errBuf.String(), `"msg":"cloudflare claim collected"`) {
+	if !strings.Contains(errBuf.String(), `"message":"cloudflare claim collected"`) {
 		t.Fatalf("stderr missing per-claim structured log line:\n%s", errBuf.String())
 	}
 
-	// Failure path also flushes collector metrics and emits structured failure claim log.
+	// Failure path also relays Result.Telemetry and emits structured failure claim log.
 	unauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
@@ -323,20 +301,24 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 	if err := run([]string{"--sdk-stdio"}, &failIn, &failOut, &failErr, failEnv); err != nil {
 		t.Fatalf("run(401) error = %v", err)
 	}
-	failMetrics := stderrMetrics(t, failErr.String())
+	var failRes sdk.Result
+	if err := json.Unmarshal(failOut.Bytes(), &failRes); err != nil {
+		t.Fatalf("decode 401 result: %v", err)
+	}
+	if failRes.Telemetry == nil {
+		t.Fatalf("failure path missing Result.Telemetry")
+	}
 	foundAuthDenied := false
-	for _, m := range failMetrics.Metrics {
-		if m.Name != "eshu_dp_cloudflare_claims_total" {
-			continue
-		}
-		for _, pt := range m.Points {
-			if pt.Attributes["outcome"] == "terminal" && pt.Attributes["failure_class"] == "auth_denied" && pt.Value != nil && *pt.Value == 1 {
-				foundAuthDenied = true
-			}
+	for _, c := range failRes.Telemetry.Counters {
+		if c.Name == "eshu_dp_cloudflare_claims_total" &&
+			c.Labels["outcome"] == "terminal" &&
+			c.Labels["failure_class"] == "auth_denied" &&
+			c.Value == 1 {
+			foundAuthDenied = true
 		}
 	}
 	if !foundAuthDenied {
-		t.Fatalf("failure path collector metrics missing terminal/auth_denied claim counter: %+v", failMetrics)
+		t.Fatalf("failure path Result.Telemetry missing terminal/auth_denied claim counter: %+v", failRes.Telemetry)
 	}
 	if !strings.Contains(failErr.String(), `"failure_class":"auth_denied"`) {
 		t.Fatalf("failure path stderr missing failure_class claim log:\n%s", failErr.String())
@@ -422,19 +404,15 @@ func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) 
 		reassembled = append(reassembled, res.Facts...)
 		pages++
 
-		emitted := stderrMetrics(t, stderr.String())
-		for _, m := range emitted.Metrics {
-			for _, pt := range m.Points {
-				if pt.Value == nil {
-					continue
-				}
-				switch m.Name {
+		if res.Telemetry != nil {
+			for _, c := range res.Telemetry.Counters {
+				switch c.Name {
 				case "eshu_dp_cloudflare_facts_emitted_total":
-					totalFactsMetric += *pt.Value
+					totalFactsMetric += int64(c.Value)
 				case "eshu_dp_cloudflare_claims_total":
-					totalClaimsMetric += *pt.Value
+					totalClaimsMetric += int64(c.Value)
 				case "eshu_dp_cloudflare_redactions_total":
-					totalRedactionsMetric += *pt.Value
+					totalRedactionsMetric += int64(c.Value)
 				}
 			}
 		}
@@ -469,13 +447,15 @@ func TestRunPagedStdioSumsMetricsToReassembledFactsAndSingleClaim(t *testing.T) 
 	if err := run([]string{"--input", fixture}, strings.NewReader(""), &singleOut, &singleErr, nil); err != nil {
 		t.Fatalf("single-page run error = %v", err)
 	}
+	var singleRes sdk.Result
+	if err := json.Unmarshal(singleOut.Bytes(), &singleRes); err != nil {
+		t.Fatalf("decode single-page result: %v", err)
+	}
 	var singleRedactions int64
-	for _, m := range stderrMetrics(t, singleErr.String()).Metrics {
-		if m.Name == "eshu_dp_cloudflare_redactions_total" {
-			for _, pt := range m.Points {
-				if pt.Value != nil {
-					singleRedactions += *pt.Value
-				}
+	if singleRes.Telemetry != nil {
+		for _, c := range singleRes.Telemetry.Counters {
+			if c.Name == "eshu_dp_cloudflare_redactions_total" {
+				singleRedactions += int64(c.Value)
 			}
 		}
 	}

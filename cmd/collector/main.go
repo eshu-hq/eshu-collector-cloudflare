@@ -20,7 +20,8 @@ import (
 	"github.com/eshu-hq/eshu-sdk/collector/health"
 	"github.com/eshu-hq/eshu-sdk/collector/seed"
 	"github.com/eshu-hq/eshu-sdk/collector/stdio"
-	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -29,17 +30,33 @@ const (
 )
 
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv); err != nil {
+	if err := runWithOptions(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv, runOptions{
+		cacheDir: defaultPageCacheDir(),
+	}); err != nil {
 		fmt.Fprintf(os.Stderr, "collector: %v\n", err)
 		os.Exit(1)
 	}
 }
 
 func run(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool)) error {
-	return runWithCacheDir(args, stdin, stdout, stderr, lookupEnv, defaultPageCacheDir())
+	return runWithOptions(args, stdin, stdout, stderr, lookupEnv, runOptions{
+		cacheDir:               defaultPageCacheDir(),
+		disableGlobalProviders: true,
+	})
 }
 
 func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool), cacheDir string) error {
+	return runWithOptions(args, stdin, stdout, stderr, lookupEnv, runOptions{
+		cacheDir:               cacheDir,
+		disableGlobalProviders: true,
+	})
+}
+
+func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, lookupEnv func(string) (string, bool), opts runOptions) error {
+	cacheDir := opts.cacheDir
+	if cacheDir == "" {
+		cacheDir = defaultPageCacheDir()
+	}
 	if len(args) > 0 && args[0] == "seed" {
 		var getenv func(string) string
 		if lookupEnv != nil {
@@ -86,56 +103,95 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(limits.MaxPageBytes)))
 
 	monitor := health.NewMonitor(collector.DefaultResourceUse())
-	reader := sdkmetric.NewManualReader()
-	meterProvider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	metrics, metricsErr := cloudflare.NewOTELMetrics(meterProvider)
-	if metricsErr != nil {
-		_ = meterProvider.Shutdown(context.Background())
-		return fmt.Errorf("initialize cloudflare metrics: %w", metricsErr)
-	}
-	defer flushMetrics(stderr, reader, meterProvider)
-	logger := slog.New(slog.NewJSONHandler(stderr, nil))
 	started := time.Now().UTC()
-	var result sdk.Result
-	var outcomeDigest string
-	var err error
+	var plan stdioPlan
+	var req sdk.Request
 	emitProtocol := sdk.ProtocolVersionV1Alpha1
 	var emitContinuation *collector.PageContinuation
 	var liveCacheScope string
 	var liveMode bool
+	var err error
+	if *sdkStdio {
+		plan, err = parseSDKStdio(stdin)
+		if err != nil {
+			monitor.SetResource(limits)
+			monitor.ObserveFailure(stdio.FirstLine(err.Error()))
+			h, resource := monitor.Snapshot()
+			logHealth(stderr, h, resource)
+			return err
+		}
+		plan.limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(plan.limits.MaxPageBytes)))
+		limits = plan.limits
+		emitProtocol = plan.protocol
+		emitContinuation = plan.continuation
+		liveMode = plan.liveMode
+		liveCacheScope = plan.claim.Scope.ID
+		req = plan.request
+	} else {
+		req = sdk.Request{
+			ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
+			Claim:           demoClaim(),
+		}
+	}
+
+	tracedCtx, rt, bootstrapErr := bootstrapTelemetry(context.Background(), stderr, req, opts)
+	if bootstrapErr != nil {
+		monitor.SetResource(limits)
+		monitor.ObserveFailure(stdio.FirstLine(bootstrapErr.Error()))
+		h, resource := monitor.Snapshot()
+		logHealth(stderr, h, resource)
+		return bootstrapErr
+	}
+	defer func() {
+		_ = rt.Shutdown(context.Background())
+	}()
+
+	metrics, metricsErr := cloudflare.NewOTELMetrics(rt.MeterProvider)
+	if metricsErr != nil {
+		return fmt.Errorf("initialize cloudflare metrics: %w", metricsErr)
+	}
+	logger := rt.Logger
+
+	mode := "fixture"
+	if liveMode {
+		mode = "live"
+	}
+	resumedPage := emitContinuation != nil && strings.TrimSpace(emitContinuation.Cursor) != ""
+	collectCtx, collectSpan := rt.Tracer(cloudflare.InstrumentationName).Start(
+		tracedCtx,
+		cloudflare.SpanCollect,
+		trace.WithAttributes(
+			attribute.String("cloudflare.mode", mode),
+			attribute.String("cloudflare.protocol", emitProtocol),
+			attribute.Bool("cloudflare.resumed_page", resumedPage),
+		),
+	)
+
+	var result sdk.Result
+	var outcomeDigest string
 	var resumeCacheKey string
 	var cacheHit bool
 	if *sdkStdio {
-		var plan stdioPlan
-		plan, err = parseSDKStdio(stdin)
-		if err == nil {
-			plan.limits.MaxPageBytes = int(collector.ClampMaxPageBytes(int64(plan.limits.MaxPageBytes)))
-			limits = plan.limits
-			emitProtocol = plan.protocol
-			emitContinuation = plan.continuation
-			liveMode = plan.liveMode
-			liveCacheScope = plan.claim.Scope.ID
-			if liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && emitContinuation != nil && strings.TrimSpace(emitContinuation.Cursor) != "" {
-				if key, ok := collector.CursorCacheKey(liveCacheScope, emitContinuation.Cursor); ok {
-					resumeCacheKey = key
-					if cachedRes, cachedDigest, hit := loadPagedGeneration(cacheDir, key, logger); hit &&
-						claimsEqual(cachedRes.Claim, plan.claim) &&
-						cachedRes.Generation.ID == plan.claim.GenerationID {
-						result = cachedRes
-						outcomeDigest = cachedDigest
-						cacheHit = true
-					}
+		if liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && resumedPage {
+			if key, ok := collector.CursorCacheKey(liveCacheScope, emitContinuation.Cursor); ok {
+				resumeCacheKey = key
+				if cachedRes, cachedDigest, hit := loadPagedGeneration(collectCtx, cacheDir, key, logger); hit &&
+					claimsEqual(cachedRes.Claim, plan.claim) &&
+					cachedRes.Generation.ID == plan.claim.GenerationID {
+					result = cachedRes
+					outcomeDigest = cachedDigest
+					cacheHit = true
 				}
 			}
-			if !cacheHit {
-				result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-					return collectStdioPlan(ctx, plan, lookupEnv, metrics, logger)
-				}, limits)
-			}
+		}
+		if !cacheHit {
+			result, outcomeDigest, err = runCollectWithTimeout(collectCtx, func(ctx context.Context) (sdk.Result, string, error) {
+				return collectStdioPlan(ctx, plan, lookupEnv, metrics, logger, rt.TracerProvider)
+			}, limits)
 		}
 	} else {
-		result, outcomeDigest, err = runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
-			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, demoClaim(), limits, metrics, logger, false)
+		result, outcomeDigest, err = runCollectWithTimeout(collectCtx, func(ctx context.Context) (sdk.Result, string, error) {
+			return collectFilePlan(ctx, *inputPath, *sourceURI, *previousDigest, req.Claim, limits, metrics, logger, false)
 		}, limits)
 	}
 
@@ -153,13 +209,35 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	if err == nil && liveMode && emitProtocol == collector.ProtocolVersionV1Alpha3 && page != nil {
 		if !cacheHit && page.More && page.Cursor != "" {
 			if key, ok := collector.CursorCacheKey(liveCacheScope, page.Cursor); ok {
-				savePagedGeneration(cacheDir, key, fullResult, outcomeDigest, time.Now().UTC(), logger)
+				savePagedGeneration(collectCtx, cacheDir, key, fullResult, outcomeDigest, time.Now().UTC(), logger)
 			}
 		} else if emitContinuation != nil && !page.More && resumeCacheKey != "" {
 			deletePagedGeneration(cacheDir, resumeCacheKey)
 		}
 	}
-	recordPostPagingTelemetry(context.Background(), metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
+	recordPostPagingTelemetry(collectCtx, metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
+
+	spanOutcome := string(result.State)
+	spanFailureClass := ""
+	if err != nil {
+		spanOutcome = "error"
+	} else if result.State == sdk.ResultTerminal || result.State == sdk.ResultRetryable {
+		spanFailureClass = stdio.TerminalCause(result)
+	}
+	spanFactCount := len(result.Facts)
+	if page != nil && page.TotalFacts > 0 {
+		spanFactCount = page.TotalFacts
+	}
+	if err == nil {
+		tel, telErr := rt.CollectTelemetry(collectCtx)
+		if telErr != nil {
+			logger.WarnContext(collectCtx, "failed to collect telemetry delta", slog.Any("error", telErr))
+		} else {
+			result.Telemetry = tel
+		}
+	}
+	finishCollectSpan(collectSpan, spanOutcome, spanFailureClass, spanFactCount, prePagingWarnings, cacheHit, err)
+
 	monitor.SetResource(limits)
 	if err != nil {
 		monitor.ObserveFailure(stdio.FirstLine(err.Error()))
@@ -192,9 +270,12 @@ func runWithCacheDir(args []string, stdin io.Reader, stdout io.Writer, stderr io
 	return encoder.Encode(result)
 }
 
-func runCollectWithTimeout(work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
+func runCollectWithTimeout(parent context.Context, work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
+	if parent == nil {
+		parent = context.Background()
+	}
 	timeout := time.Duration(limits.ClaimTimeoutSeconds) * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 
 	type outcome struct {

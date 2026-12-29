@@ -14,7 +14,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 )
 
-const instrumentationName = "github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
+const (
+	// InstrumentationName identifies the OpenTelemetry meter and tracer scope for
+	// Cloudflare collector signals.
+	InstrumentationName = "github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
+	// SpanCollect names the root invocation span for a Cloudflare claim run.
+	SpanCollect = "cloudflare.collect"
+	// SpanAPI names a bounded outbound Cloudflare REST API v4 request span.
+	SpanAPI = "cloudflare.api"
+)
 
 // MetricsRecorder records bounded-label operator telemetry for Cloudflare claims.
 // All attribute values are bounded enums (fact kind, warning kind, failure class,
@@ -53,7 +61,7 @@ func NewOTELMetrics(provider metric.MeterProvider) (*OTELMetrics, error) {
 	if provider == nil {
 		provider = otel.GetMeterProvider()
 	}
-	meter := provider.Meter(instrumentationName)
+	meter := provider.Meter(InstrumentationName)
 	claimsTotal, err := meter.Int64Counter(
 		"eshu_dp_cloudflare_claims_total",
 		metric.WithDescription("Total Cloudflare claims processed by outcome and failure class"),

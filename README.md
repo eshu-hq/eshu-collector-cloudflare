@@ -2,7 +2,7 @@
 
 `eshu-collector-cloudflare` collects read-only configuration from Cloudflare accounts and zones for Eshu. It reads zones, DNS records, WAF rulesets, edge rules, Zero Trust tunnels, Access applications, and Logpush job metadata from either the Cloudflare REST API v4 or an offline JSON fixture, strips sensitive expressions and credentials before serialization, and emits typed facts into Eshu's graph pipeline.
 
-The collector runs out of process as an Eshu collector extension (`componentType: collector`) speaking `collector-sdk/v1alpha3` paged stdio (with `collector-sdk/v1alpha1` single-shot compatibility) and emitting the 8 `cloudflare_*` fact kinds defined in `eshu-sdk/factschema/cloudflare/v1`. See [config.example.json](config.example.json) for a live SDK request configuration, [docs/deployment.md](docs/deployment.md) for Cloudflare API token permissions and Helm wiring, the [Eshu collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md), and the [Eshu SDK wiring guide](https://github.com/eshu-hq/eshu-sdk/blob/main/docs/guides/wire-up-a-collector.md).
+The collector runs out of process as an Eshu collector extension (`componentType: collector`) speaking `collector-sdk/v1alpha3` paged stdio (with `collector-sdk/v1alpha1` single-shot compatibility) and emitting the 8 `cloudflare_*` fact kinds defined in `eshu-sdk/factschema/cloudflare/v1`. See [config.example.json](config.example.json) for a live SDK request configuration, [docs/deployment.md](docs/deployment.md) for Cloudflare API token permissions and Helm wiring, [docs/reference/telemetry.md](docs/reference/telemetry.md) for OpenTelemetry metrics, spans, W3C trace propagation, and canonical `stderr` JSON logs, the [Eshu collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md), and the [Eshu SDK wiring guide](https://github.com/eshu-hq/eshu-sdk/blob/main/docs/guides/wire-up-a-collector.md).
 
 ## How collection flows
 
@@ -65,11 +65,12 @@ Stamp the binary and manifest into a shared extension directory (container seed 
 go run ./cmd/collector seed --dest /tmp/collector-seed --image-ref ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-Each run writes the SDK result JSON to `stdout` and emits bounded, secret-free operational output on `stderr`:
+Each run writes pure `collector.Result` JSON to `stdout` (including `telemetry` deltas for all five `eshu_dp_cloudflare_*` OpenTelemetry instruments) and emits bounded, secret-free operational output on `stderr`:
 
-- Per-claim structured JSON logs (`"msg":"cloudflare claim collected"`, with bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`)
+- Canonical `telemetrycontract` JSON logs (`"message":"cloudflare claim collected"`, carrying `service_name`, `service_namespace`, `component`, `runtime_role`, `trace_id`, `span_id`, `severity_number`, and bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`)
 - `collector health: {...}` containing health state and effective resource bounds
-- `collector metrics: {...}` containing flushed OpenTelemetry `eshu_dp_cloudflare_*` instrument snapshots (counts, sums, and bounded attributes)
+
+See [docs/reference/telemetry.md](docs/reference/telemetry.md) for full details on `BootstrapCollector`, W3C trace propagation, spans, and OTLP environment variables.
 
 ## Environment variables
 

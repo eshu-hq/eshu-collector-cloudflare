@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -249,11 +250,11 @@ func TestLiveV1Alpha3PageCacheClaimMismatchRepopulationAndHardening(t *testing.T
 	// Non-resumable cached state (ResultTerminal with facts) must be rejected on load.
 	var warnBuf bytes.Buffer
 	warnLogger := slog.New(slog.NewJSONHandler(&warnBuf, nil))
-	savePagedGeneration(cacheDir, key, sdk.Result{
+	savePagedGeneration(context.Background(), cacheDir, key, sdk.Result{
 		State: sdk.ResultTerminal,
 		Facts: page0.Facts,
 	}, "digest", time.Now().UTC(), warnLogger)
-	if _, _, hit := loadPagedGeneration(cacheDir, key, warnLogger); hit {
+	if _, _, hit := loadPagedGeneration(context.Background(), cacheDir, key, warnLogger); hit {
 		t.Fatal("loadPagedGeneration accepted non-resumable ResultTerminal entry")
 	}
 
