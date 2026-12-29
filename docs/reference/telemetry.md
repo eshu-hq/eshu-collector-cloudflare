@@ -44,7 +44,7 @@ All five metrics use strictly bounded enum attributes and pass `collector.Teleme
 | `eshu_dp_cloudflare_facts_emitted_total` | `Int64Counter` | — | `fact_kind` | Facts emitted per `cloudflare_*` fact kind. |
 | `eshu_dp_cloudflare_warnings_total` | `Int64Counter` | — | `warning_kind`, `outcome` | Partial collection warnings (`permission_denied`, `unsupported`, `truncated`) and outcome (`permission_hidden`, `unsupported`, `truncated`). |
 | `eshu_dp_cloudflare_redactions_total` | `Int64Counter` | — | — | Sensitive fields fingerprinted or redacted before fact emission. |
-| `eshu_dp_cloudflare_claim_duration_seconds` | `Float64Histogram` | `s` | `outcome` | End-to-end claim collection duration in seconds. |
+| `eshu_dp_cloudflare_claim_duration_seconds` | `Float64Histogram` | `s` | `outcome` | End-to-end claim collection duration in seconds with explicit seconds bucket boundaries (`0.01` through `300`). |
 
 ### Multi-page `collector-sdk/v1alpha3` accounting
 
@@ -56,7 +56,7 @@ Spans are exported over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is configur
 
 | Span | Kind | Bounded attributes | Error status |
 |---|---|---|---|
-| `cloudflare.collect` | Internal (root) | `cloudflare.mode` (`live` / `fixture`), `cloudflare.protocol`, `cloudflare.resumed_page`, `cloudflare.cache_hit`, `cloudflare.outcome`, `cloudflare.failure_class` (when non-empty), `cloudflare.fact_count`, `cloudflare.warning_count` | Set to `Error` with bounded failure class (or `cloudflare collection failed`) on terminal or run error. |
+| `cloudflare.collect` | Internal (root) | `cloudflare.mode` (`live` / `fixture`), `cloudflare.protocol`, `cloudflare.resumed_page`, `cloudflare.cache_hit`, `cloudflare.outcome`, `cloudflare.failure_class` (when non-empty), `cloudflare.fact_count`, `cloudflare.warning_count` | Set to `Error` with bounded failure class (or `cloudflare collection failed`) on terminal, retryable, or run error. |
 | `cloudflare.api` | Client (child of `cloudflare.collect`) | `cloudflare.operation` (closed API operation enum such as `list_zones`, `list_dns_records`, `list_access_apps`), `http.request.method` (`GET`), `cloudflare.outcome` (`ok`, `degraded`, `error`), `cloudflare.warning_kind` (on `403`/`404` degradation), `http.response.status_code` (on degraded or HTTP error) | Set to `Error` (`cloudflare api request failed`) on non-degraded API failures (`401`, `429`, `5xx`, transport/decode errors). |
 
 ## W3C trace propagation
@@ -83,6 +83,7 @@ Emitted operational messages:
 | `cloudflare claim collected` | `INFO` | `outcome`, `failure_class`, `fact_count`, `warning_count`, `duration_ms` |
 | `cloudflare provider request failed` | `WARN` | `operation`, `http_status`, `failure_class` |
 | `cloudflare page cache operation failed` | `WARN` | `operation`, `reason` |
+| `dropping collector telemetry to stay within stdout byte cap` | `WARN` | `reason`, `with_telemetry_bytes`, `without_telemetry_bytes`, `cap_bytes` |
 
 One `collector health: {...}` line is also written to `stderr` at invocation end with liveness, digest/error state, and clamped resource bounds. `stdout` never receives logs, health lines, or raw metric dumps.
 

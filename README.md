@@ -65,7 +65,7 @@ Stamp the binary and manifest into a shared extension directory (container seed 
 go run ./cmd/collector seed --dest /tmp/collector-seed --image-ref ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:0000000000000000000000000000000000000000000000000000000000000000
 ```
 
-Each run writes pure `collector.Result` JSON to `stdout` (including `telemetry` deltas for all five `eshu_dp_cloudflare_*` OpenTelemetry instruments) and emits bounded, secret-free operational output on `stderr`:
+Each run writes pure `collector.Result` JSON to `stdout` (including `telemetry` deltas for the `eshu_dp_cloudflare_*` instruments recorded during the run) and emits bounded, secret-free operational output on `stderr`:
 
 - Canonical `telemetrycontract` JSON logs (`"message":"cloudflare claim collected"`, carrying `service_name`, `service_namespace`, `component`, `runtime_role`, `trace_id`, `span_id`, `severity_number`, and bounded `outcome`, `failure_class`, `fact_count`, `warning_count`, and `duration_ms`)
 - `collector health: {...}` containing health state and effective resource bounds

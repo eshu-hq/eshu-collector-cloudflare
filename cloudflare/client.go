@@ -198,15 +198,18 @@ func getPaginatedList[T any](
 		} else {
 			q.Set("page", strconv.Itoa(page))
 		}
-		env, err := c.doGet(ctx, operation, endpointPath, q)
+		var pageItems []T
+		env, err := c.doGet(ctx, operation, endpointPath, q, func(raw json.RawMessage) error {
+			if len(raw) == 0 || string(raw) == "null" {
+				return nil
+			}
+			if err := json.Unmarshal(raw, &pageItems); err != nil {
+				return transport.HTTPError{Provider: "cloudflare", Message: "decode response list", Operation: operation, Cause: err}
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, false, err
-		}
-		var pageItems []T
-		if len(env.Result) > 0 && string(env.Result) != "null" {
-			if err := json.Unmarshal(env.Result, &pageItems); err != nil {
-				return nil, false, transport.HTTPError{Provider: "cloudflare", Message: "decode response list", Operation: operation, Cause: err}
-			}
 		}
 		remaining := c.maxRecords - len(all)
 		if remaining <= 0 {
@@ -268,20 +271,19 @@ func addTruncationWarning(snap *AccountSnapshot, accountID string, zoneID *strin
 }
 
 func (c *Client) getObject(ctx context.Context, operation, endpointPath string, out any) error {
-	env, err := c.doGet(ctx, operation, endpointPath, nil)
-	if err != nil {
-		return err
-	}
-	if len(env.Result) == 0 || string(env.Result) == "null" {
+	_, err := c.doGet(ctx, operation, endpointPath, nil, func(raw json.RawMessage) error {
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil
+		}
+		if err := json.Unmarshal(raw, out); err != nil {
+			return transport.HTTPError{Provider: "cloudflare", Message: "decode response object", Operation: operation, Cause: err}
+		}
 		return nil
-	}
-	if err := json.Unmarshal(env.Result, out); err != nil {
-		return transport.HTTPError{Provider: "cloudflare", Message: "decode response object", Operation: operation, Cause: err}
-	}
-	return nil
+	})
+	return err
 }
 
-func (c *Client) doGet(ctx context.Context, operation, endpointPath string, query url.Values) (apiEnvelope, error) {
+func (c *Client) doGet(ctx context.Context, operation, endpointPath string, query url.Values, decodeResult func(json.RawMessage) error) (apiEnvelope, error) {
 	ctx, span := c.tracer.Start(
 		ctx,
 		SpanAPI,
@@ -330,6 +332,9 @@ func (c *Client) doGet(ctx context.Context, operation, endpointPath string, quer
 			return nil
 		},
 	})
+	if err == nil && decodeResult != nil {
+		err = decodeResult(env.Result)
+	}
 	recordAPISpanOutcome(span, err)
 	return env, err
 }

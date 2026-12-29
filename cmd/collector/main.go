@@ -134,7 +134,11 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 		}
 	}
 
-	tracedCtx, rt, bootstrapErr := bootstrapTelemetry(context.Background(), stderr, req, opts)
+	baseCtx := opts.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	tracedCtx, rt, bootstrapErr := bootstrapTelemetry(baseCtx, stderr, req, opts)
 	if bootstrapErr != nil {
 		monitor.SetResource(limits)
 		monitor.ObserveFailure(stdio.FirstLine(bootstrapErr.Error()))
@@ -142,13 +146,25 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 		logHealth(stderr, h, resource)
 		return bootstrapErr
 	}
+	shutdownCtx := context.WithoutCancel(tracedCtx)
 	defer func() {
-		_ = rt.Shutdown(context.Background())
+		_ = rt.Shutdown(shutdownCtx)
 	}()
 
-	metrics, metricsErr := cloudflare.NewOTELMetrics(rt.MeterProvider)
+	var metrics cloudflare.MetricsRecorder
+	var metricsErr error
+	if opts.newMetrics != nil {
+		metrics, metricsErr = opts.newMetrics(rt.MeterProvider)
+	} else {
+		metrics, metricsErr = cloudflare.NewOTELMetrics(rt.MeterProvider)
+	}
 	if metricsErr != nil {
-		return fmt.Errorf("initialize cloudflare metrics: %w", metricsErr)
+		metricsErr = fmt.Errorf("initialize cloudflare metrics: %w", metricsErr)
+		monitor.SetResource(limits)
+		monitor.ObserveFailure(stdio.FirstLine(metricsErr.Error()))
+		h, resource := monitor.Snapshot()
+		logHealth(stderr, h, resource)
+		return metricsErr
 	}
 	logger := rt.Logger
 
@@ -166,6 +182,7 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 			attribute.Bool("cloudflare.resumed_page", resumedPage),
 		),
 	)
+	shutdownCtx = context.WithoutCancel(collectCtx)
 
 	var result sdk.Result
 	var outcomeDigest string
@@ -217,6 +234,13 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 	}
 	recordPostPagingTelemetry(collectCtx, metrics, logger, result, page, prePagingWarnings, emitContinuation, prePagingSucceeded, prePagingFinal, err, time.Since(started))
 
+	var outputBytes []byte
+	if err == nil {
+		result.Telemetry = collectTelemetryDelta(collectCtx, rt, logger)
+		capBytes := effectiveStdoutLimitBytes(page, limits, opts.maxResultBytes)
+		outputBytes, err = marshalResultWithinCap(collectCtx, result, page, !*sdkStdio && page == nil, capBytes, logger)
+	}
+
 	spanOutcome := string(result.State)
 	spanFailureClass := ""
 	if err != nil {
@@ -227,14 +251,6 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 	spanFactCount := len(result.Facts)
 	if page != nil && page.TotalFacts > 0 {
 		spanFactCount = page.TotalFacts
-	}
-	if err == nil {
-		tel, telErr := rt.CollectTelemetry(collectCtx)
-		if telErr != nil {
-			logger.WarnContext(collectCtx, "failed to collect telemetry delta", slog.Any("error", telErr))
-		} else {
-			result.Telemetry = tel
-		}
 	}
 	finishCollectSpan(collectSpan, spanOutcome, spanFailureClass, spanFactCount, prePagingWarnings, cacheHit, err)
 
@@ -260,14 +276,8 @@ func runWithOptions(args []string, stdin io.Reader, stdout io.Writer, stderr io.
 	h, resource := monitor.Snapshot()
 	logHealth(stderr, h, resource)
 
-	encoder := json.NewEncoder(stdout)
-	if !*sdkStdio && page == nil {
-		encoder.SetIndent("", "  ")
-	}
-	if page != nil {
-		return encoder.Encode(collector.PagedResult{Result: result, Page: page})
-	}
-	return encoder.Encode(result)
+	_, err = stdout.Write(outputBytes)
+	return err
 }
 
 func runCollectWithTimeout(parent context.Context, work func(context.Context) (sdk.Result, string, error), limits collector.ResourceUse) (sdk.Result, string, error) {
