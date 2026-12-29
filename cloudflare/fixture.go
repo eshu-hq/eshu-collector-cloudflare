@@ -182,6 +182,14 @@ func LoadFixtureProvider(r io.Reader) (*FixtureProvider, error) {
 	if strings.TrimSpace(doc.AccountID) == "" {
 		return nil, fmt.Errorf("cloudflare fixture requires account_id")
 	}
+	for i, w := range doc.Warnings {
+		if !isAllowedWarningKind(w.WarningKind) {
+			return nil, fmt.Errorf("cloudflare fixture warnings[%d]: unsupported warning_kind", i)
+		}
+		if !isAllowedWarningOutcome(w.Outcome) {
+			return nil, fmt.Errorf("cloudflare fixture warnings[%d]: unsupported outcome", i)
+		}
+	}
 	return &FixtureProvider{doc: doc}, nil
 }
 

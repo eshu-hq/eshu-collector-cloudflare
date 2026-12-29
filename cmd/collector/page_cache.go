@@ -107,25 +107,28 @@ func openVerifiedCacheRoot(dir string, create bool) (*os.Root, string) {
 	return root, ""
 }
 
-func logPageCacheWarn(logger *slog.Logger, op, reason string) {
+func logPageCacheWarn(ctx context.Context, logger *slog.Logger, op, reason string) {
 	if logger == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	logger.WarnContext(
-		context.Background(),
+		ctx,
 		"cloudflare page cache operation failed",
 		slog.String("operation", op),
 		slog.String("reason", reason),
 	)
 }
 
-func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest string, now time.Time, logger *slog.Logger) {
+func savePagedGeneration(ctx context.Context, dir, key string, fullResult sdk.Result, outcomeDigest string, now time.Time, logger *slog.Logger) {
 	if !isValidCacheKey(key) {
 		return
 	}
 	root, reason := openVerifiedCacheRoot(dir, true)
 	if root == nil {
-		logPageCacheWarn(logger, "save", reason)
+		logPageCacheWarn(ctx, logger, "save", reason)
 		return
 	}
 	defer func() {
@@ -137,21 +140,21 @@ func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest s
 		OutcomeDigest: outcomeDigest,
 	})
 	if err != nil {
-		logPageCacheWarn(logger, "save", "marshal_failed")
+		logPageCacheWarn(ctx, logger, "save", "marshal_failed")
 		return
 	}
 	if len(payload) > maxPageCacheBytes {
-		logPageCacheWarn(logger, "save", "payload_too_large")
+		logPageCacheWarn(ctx, logger, "save", "payload_too_large")
 		return
 	}
 	tmpRel, ok := randomTempName()
 	if !ok {
-		logPageCacheWarn(logger, "save", "temp_name_failed")
+		logPageCacheWarn(ctx, logger, "save", "temp_name_failed")
 		return
 	}
 	tmp, err := root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		logPageCacheWarn(logger, "save", "open_temp_failed")
+		logPageCacheWarn(ctx, logger, "save", "open_temp_failed")
 		return
 	}
 	cleanup := func() {
@@ -160,28 +163,28 @@ func savePagedGeneration(dir, key string, fullResult sdk.Result, outcomeDigest s
 	if _, err := tmp.Write(payload); err != nil {
 		_ = tmp.Close()
 		cleanup()
-		logPageCacheWarn(logger, "save", "write_failed")
+		logPageCacheWarn(ctx, logger, "save", "write_failed")
 		return
 	}
 	if err := tmp.Close(); err != nil {
 		cleanup()
-		logPageCacheWarn(logger, "save", "close_failed")
+		logPageCacheWarn(ctx, logger, "save", "close_failed")
 		return
 	}
 	if err := root.Rename(tmpRel, key+".json"); err != nil {
 		cleanup()
-		logPageCacheWarn(logger, "save", "rename_failed")
+		logPageCacheWarn(ctx, logger, "save", "rename_failed")
 	}
 }
 
-func loadPagedGeneration(dir, key string, logger *slog.Logger) (sdk.Result, string, bool) {
+func loadPagedGeneration(ctx context.Context, dir, key string, logger *slog.Logger) (sdk.Result, string, bool) {
 	if !isValidCacheKey(key) {
 		return sdk.Result{}, "", false
 	}
 	root, reason := openVerifiedCacheRoot(dir, false)
 	if root == nil {
 		if reason != "not_found" {
-			logPageCacheWarn(logger, "load", reason)
+			logPageCacheWarn(ctx, logger, "load", reason)
 		}
 		return sdk.Result{}, "", false
 	}
@@ -191,7 +194,7 @@ func loadPagedGeneration(dir, key string, logger *slog.Logger) (sdk.Result, stri
 	f, err := root.Open(key + ".json")
 	if err != nil {
 		if !os.IsNotExist(err) {
-			logPageCacheWarn(logger, "load", "open_failed")
+			logPageCacheWarn(ctx, logger, "load", "open_failed")
 		}
 		return sdk.Result{}, "", false
 	}
@@ -200,18 +203,18 @@ func loadPagedGeneration(dir, key string, logger *slog.Logger) (sdk.Result, stri
 	}()
 	raw, err := io.ReadAll(io.LimitReader(f, maxPageCacheBytes+1))
 	if err != nil || len(raw) == 0 || len(raw) > maxPageCacheBytes {
-		logPageCacheWarn(logger, "load", "read_failed")
+		logPageCacheWarn(ctx, logger, "load", "read_failed")
 		return sdk.Result{}, "", false
 	}
 	var cached cachedPagedGeneration
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&cached); err != nil {
-		logPageCacheWarn(logger, "load", "decode_failed")
+		logPageCacheWarn(ctx, logger, "load", "decode_failed")
 		return sdk.Result{}, "", false
 	}
 	if len(cached.Result.Facts) == 0 || !isResumableCacheState(cached.Result.State) {
-		logPageCacheWarn(logger, "load", "invalid_cached_state")
+		logPageCacheWarn(ctx, logger, "load", "invalid_cached_state")
 		return sdk.Result{}, "", false
 	}
 	return cached.Result, cached.OutcomeDigest, true

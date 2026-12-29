@@ -196,7 +196,7 @@ func TestCLIAndLiveErrorMappingAndTimeout(t *testing.T) {
 	if got := stdio.FirstLine("line1\nline2"); got != "line1" {
 		t.Fatalf("FirstLine = %q, want line1", got)
 	}
-	if _, _, err := runCollectWithTimeout(func(ctx context.Context) (sdk.Result, string, error) {
+	if _, _, err := runCollectWithTimeout(context.Background(), func(ctx context.Context) (sdk.Result, string, error) {
 		<-ctx.Done()
 		return sdk.Result{}, "", ctx.Err()
 	}, collector.ResourceUse{ClaimTimeoutSeconds: 1}); err == nil || !strings.Contains(err.Error(), "wall-time bound") {

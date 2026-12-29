@@ -9,12 +9,27 @@ import (
 	"log/slog"
 	"time"
 
+	collector "github.com/eshu-hq/eshu-collector-cloudflare"
+	"github.com/eshu-hq/eshu-sdk/collector/transport"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 )
 
-const instrumentationName = "github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
+const (
+	// InstrumentationName identifies the OpenTelemetry meter and tracer scope for
+	// Cloudflare collector signals.
+	InstrumentationName = "github.com/eshu-hq/eshu-collector-cloudflare/cloudflare"
+	// SpanCollect names the root invocation span for a Cloudflare claim run.
+	SpanCollect = "cloudflare.collect"
+	// SpanAPI names a bounded outbound Cloudflare REST API v4 request span.
+	SpanAPI = "cloudflare.api"
+
+	metricLabelOther = "other"
+)
+
+var claimDurationBucketBounds = []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}
 
 // MetricsRecorder records bounded-label operator telemetry for Cloudflare claims.
 // All attribute values are bounded enums (fact kind, warning kind, failure class,
@@ -53,7 +68,7 @@ func NewOTELMetrics(provider metric.MeterProvider) (*OTELMetrics, error) {
 	if provider == nil {
 		provider = otel.GetMeterProvider()
 	}
-	meter := provider.Meter(instrumentationName)
+	meter := provider.Meter(InstrumentationName)
 	claimsTotal, err := meter.Int64Counter(
 		"eshu_dp_cloudflare_claims_total",
 		metric.WithDescription("Total Cloudflare claims processed by outcome and failure class"),
@@ -86,6 +101,7 @@ func NewOTELMetrics(provider metric.MeterProvider) (*OTELMetrics, error) {
 		"eshu_dp_cloudflare_claim_duration_seconds",
 		metric.WithDescription("Cloudflare claim collection duration in seconds"),
 		metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(claimDurationBucketBounds...),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("create claim_duration_seconds metric: %w", err)
@@ -104,13 +120,15 @@ func (m *OTELMetrics) RecordClaim(ctx context.Context, outcome, failureClass str
 	if m == nil {
 		return
 	}
+	normOutcome := normalizeClaimOutcome(outcome)
+	normFailure := normalizeFailureClass(failureClass)
 	attrs := metric.WithAttributes(
-		attribute.String("outcome", outcome),
-		attribute.String("failure_class", failureClass),
+		attribute.String("outcome", normOutcome),
+		attribute.String("failure_class", normFailure),
 	)
 	m.claimsTotal.Add(ctx, 1, attrs)
 	if elapsed >= 0 {
-		m.claimDurationS.Record(ctx, elapsed.Seconds(), metric.WithAttributes(attribute.String("outcome", outcome)))
+		m.claimDurationS.Record(ctx, elapsed.Seconds(), metric.WithAttributes(attribute.String("outcome", normOutcome)))
 	}
 }
 
@@ -119,7 +137,7 @@ func (m *OTELMetrics) RecordFactsEmitted(ctx context.Context, factKind string, c
 	if m == nil || count <= 0 {
 		return
 	}
-	m.factsTotal.Add(ctx, int64(count), metric.WithAttributes(attribute.String("fact_kind", factKind)))
+	m.factsTotal.Add(ctx, int64(count), metric.WithAttributes(attribute.String("fact_kind", normalizeFactKind(factKind))))
 }
 
 // RecordWarning increments partial warning counter by warning kind and outcome.
@@ -128,9 +146,90 @@ func (m *OTELMetrics) RecordWarning(ctx context.Context, warningKind, outcome st
 		return
 	}
 	m.warningsTotal.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("warning_kind", warningKind),
-		attribute.String("outcome", outcome),
+		attribute.String("warning_kind", normalizeWarningKind(warningKind)),
+		attribute.String("outcome", normalizeWarningOutcome(outcome)),
 	))
+}
+
+func normalizeClaimOutcome(outcome string) string {
+	switch outcome {
+	case "complete", "partial", "unchanged", "retryable", "terminal":
+		return outcome
+	default:
+		return metricLabelOther
+	}
+}
+
+func normalizeFailureClass(class string) string {
+	switch class {
+	case "",
+		string(transport.FailureAuthDenied),
+		string(transport.FailurePermissionHidden),
+		string(transport.FailureNotFound),
+		string(transport.FailureDeleted),
+		string(transport.FailureArchived),
+		string(transport.FailureRateLimited),
+		string(transport.FailureRetryable),
+		string(transport.FailureTerminal),
+		FailureClassGrantDenied,
+		FailureClassStaleGeneration,
+		FailureClassFactBudgetExceeded,
+		FailureClassPayloadBudgetExceeded,
+		collector.FailureClassPageBudgetExceeded,
+		"paging-error",
+		"claim-terminal":
+		return class
+	default:
+		return metricLabelOther
+	}
+}
+
+func normalizeFactKind(kind string) string {
+	switch kind {
+	case factschema.FactKindCloudflareZone,
+		factschema.FactKindCloudflareDNSRecord,
+		factschema.FactKindCloudflareWAFRuleset,
+		factschema.FactKindCloudflareEdgeRule,
+		factschema.FactKindCloudflareZeroTrustTunnel,
+		factschema.FactKindCloudflareAccessApp,
+		factschema.FactKindCloudflareLogpushJob,
+		factschema.FactKindCloudflareCollectionWarning:
+		return kind
+	default:
+		return metricLabelOther
+	}
+}
+
+func isAllowedWarningKind(kind string) bool {
+	switch kind {
+	case "permission_denied", "unsupported", "truncated":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeWarningKind(kind string) string {
+	if isAllowedWarningKind(kind) {
+		return kind
+	}
+	return metricLabelOther
+}
+
+func isAllowedWarningOutcome(outcome string) bool {
+	switch outcome {
+	case "permission_hidden", "unsupported", "truncated":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeWarningOutcome(outcome string) string {
+	if isAllowedWarningOutcome(outcome) {
+		return outcome
+	}
+	return metricLabelOther
 }
 
 // RecordRedaction increments the redaction counter.

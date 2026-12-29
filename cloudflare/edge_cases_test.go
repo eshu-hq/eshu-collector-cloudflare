@@ -74,7 +74,7 @@ func TestClientValidationAndAPIErrors(t *testing.T) {
 	if err := errClient.getObject(context.Background(), "op", "/null-obj", &obj); err != nil {
 		t.Fatalf("null-obj = %v, want nil", err)
 	}
-	if _, err := errClient.doGet(context.Background(), "op", "/broken", nil); err == nil {
+	if _, err := errClient.doGet(context.Background(), "op", "/broken", nil, nil); err == nil {
 		t.Fatal("invalid json = nil, want error")
 	}
 	degraded := &endpointDegradedError{status: 403, endpoint: "/zones", outcome: "permission_hidden"}
