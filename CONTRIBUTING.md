@@ -15,7 +15,7 @@ legitimately skipped.
 | `**/testdata/**`, `**/*.json` fixtures | `test` only |
 | `**/*.sh` | `shell` only |
 | `.github/workflows/**` | `actionlint` plus the Go lanes |
-| Docs only (`*.md`, `LICENSE`, `CODEOWNERS`) | no lanes |
+| Docs only (`*.md`, `LICENSE`, `CODEOWNERS`) | `docs-check` (default-on) |
 
 The `image` lane builds the `Dockerfile` collector image on PRs that change
 what it embeds (`Dockerfile`, `.dockerignore`, `cmd/**`, `manifest.yaml`,
