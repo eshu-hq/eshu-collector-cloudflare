@@ -1,7 +1,7 @@
 name: ci
 
 # Thin caller over the org reusable Go collector CI
-# (eshu-hq/.github go-collector-ci.yml v2, pinned by peeled commit SHA with a
+# (eshu-hq/.github go-collector-ci.yml v3, pinned by peeled commit SHA with a
 # version comment, never the mutable tag). Lane bodies live in the reusable;
 # this file keeps only the paths-filter `changes` job, the single `go-ci`
 # call with run-* flags wired to the filter, a local `ci-complete`
@@ -94,7 +94,7 @@ jobs:
   go-ci:
     name: go-ci
     needs: [changes]
-    uses: eshu-hq/.github/.github/workflows/go-collector-ci.yml@4d01ab90baf5dd77c21cc1ee6bdf701332613449 # v2
+    uses: eshu-hq/.github/.github/workflows/go-collector-ci.yml@84ec542767d3c917279e78f09f7a8b15092ce055 # v3
     with:
       module: cloudflare
       working-directory: .

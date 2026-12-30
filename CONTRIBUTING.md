@@ -3,7 +3,7 @@
 ## CI lanes
 
 Every pull request runs `.github/workflows/ci.yml`, a thin caller over the
-org reusable (`eshu-hq/.github` `go-collector-ci.yml` v2, pinned by peeled
+org reusable (`eshu-hq/.github` `go-collector-ci.yml` v3, pinned by peeled
 commit SHA). A `changes` job selects lanes by path; `ci-complete` is the only
 required check and passes when every needed lane succeeds and the rest were
 legitimately skipped.
