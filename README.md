@@ -117,6 +117,7 @@ This repository pins `go 1.26.12`. On hosts with a newer default Go toolchain, p
 ```bash
 GOTOOLCHAIN=go1.26.12 make ci
 GOTOOLCHAIN=go1.26.12 make pre-push
+go test -v -count=1 -run TestProducerFixtureConformance ./...
 ```
 
 Contributor setup and repository conventions live in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
