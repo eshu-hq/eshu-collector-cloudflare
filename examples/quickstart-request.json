@@ -14,7 +14,7 @@
     "work_item_id": "work-quickstart-001",
     "fencing_token": "1",
     "attempt": 1,
-    "deadline": "2026-12-31T23:59:59Z",
+    "deadline": "2099-12-31T23:59:59Z",
     "config_handle": "component-config:cloudflare"
   },
   "config": {

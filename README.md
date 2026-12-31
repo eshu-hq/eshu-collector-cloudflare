@@ -101,3 +101,11 @@ GOTOOLCHAIN=go1.26.12 make pre-push
 ```
 
 Contributor setup and repository conventions live in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).
+
+## Security
+
+Report vulnerabilities privately through [GitHub Private Vulnerability Reporting](https://github.com/eshu-hq/eshu/security/advisories/new). See the organization security policy in [SECURITY.md](https://github.com/eshu-hq/.github/blob/main/SECURITY.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

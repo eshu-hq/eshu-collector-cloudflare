@@ -33,7 +33,7 @@ go.work.sum
 # .idea/
 # .vscode/
 
-# eshu-agent-kit local install symlink paths and scratch state
+# Local AI agent tooling and scratch state
 .agents/
 /.claude/agents/
 /.claude/hooks/
