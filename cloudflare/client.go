@@ -37,6 +37,7 @@ type ClientConfig struct {
 	MaxRecords      int
 	ZoneConcurrency int
 	TracerProvider  trace.TracerProvider
+	Now             func() time.Time
 }
 
 // Client is a bounded read-only Cloudflare REST API v4 HTTP client.
@@ -49,6 +50,7 @@ type Client struct {
 	maxRecords      int
 	zoneConcurrency int
 	tracer          trace.Tracer
+	now             func() time.Time
 }
 
 type endpointDegradedError struct {
@@ -131,6 +133,10 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	if tp == nil {
 		tp = otel.GetTracerProvider()
 	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Client{
 		baseURL:         base,
 		token:           token,
@@ -140,6 +146,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 		maxRecords:      maxRecords,
 		zoneConcurrency: zoneConcurrency,
 		tracer:          tp.Tracer(InstrumentationName),
+		now:             now,
 	}, nil
 }
 
@@ -156,7 +163,7 @@ func (c *Client) CollectAccount(ctx context.Context, req CollectAccountRequest) 
 	snap := AccountSnapshot{
 		AccountID:   accountID,
 		AccountName: strings.TrimSpace(req.AccountName),
-		ObservedAt:  time.Now().UTC(),
+		ObservedAt:  c.now().UTC(),
 	}
 	if err := c.collectZones(ctx, accountID, makeZoneFilter(req.ZoneIDs), req.RedactionKey, &snap); err != nil {
 		return AccountSnapshot{}, err
