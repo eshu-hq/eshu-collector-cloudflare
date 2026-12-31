@@ -72,6 +72,20 @@ Each run writes pure `collector.Result` JSON to `stdout` (including `telemetry` 
 
 See [docs/reference/telemetry.md](docs/reference/telemetry.md) for full details on `BootstrapCollector`, W3C trace propagation, spans, and OTLP environment variables.
 
+## CLI flags and subcommands
+
+| Flag / subcommand | Default | Purpose |
+|---|---|---|
+| `--input` | `testdata/complete.json` | Cloudflare fixture JSON input file used when `--sdk-stdio` is not set. |
+| `--source-uri` | `https://example.invalid/source/cloudflare` | Credential-free source URI stamped on fixture-mode facts. |
+| `--previous-digest` | `""` | Previous report digest for unchanged-generation detection in fixture mode. |
+| `--max-records` | `0` (default bound) | Maximum records collected per claim (`0` selects the collector default). |
+| `--max-payload-bytes` | `0` (default bound) | Maximum serialized payload bytes per fact (`0` selects the collector default). |
+| `--claim-timeout-seconds` | `0` (default bound) | Claim wall-time limit in seconds (`0` selects the collector default). |
+| `--max-page-bytes` | `0` (default bound) | Maximum result page bytes on `collector-sdk/v1alpha3` output (`0` selects the collector default). |
+| `--sdk-stdio` | `false` | Read one collector SDK host request from `stdin` instead of running in local `--input` fixture mode. |
+| `seed --dest <dir> [--image-ref <ref>]` | — | Subcommand that copies the `collector` binary and stamps `manifest.yaml` into `--dest` (uses `COLLECTOR_IMAGE_REF` when `--image-ref` is omitted). |
+
 ## Environment variables
 
 Credentials and redaction secrets are read exclusively from process environment variables. Secret-like keys inside the SDK JSON `config` object (`api_token`, `token`, `api_key`, `secret`, `password`, `redaction_key`) are rejected.
@@ -81,6 +95,11 @@ Credentials and redaction secrets are read exclusively from process environment 
 | `CLOUDFLARE_API_TOKEN` | Yes | No | Read-only Bearer token sent to Cloudflare REST API v4 (`https://api.cloudflare.com/client/v4`). Empty/missing or HTTP `401` produces a terminal `auth_denied` SDK failure result. |
 | `ESHU_CLOUDFLARE_REDACTION_KEY` | Yes | No | Deployment-scoped non-blank secret used as the HMAC-SHA256 key for expression, redacted DNS target, and Logpush destination fingerprints. |
 | `COLLECTOR_IMAGE_REF` | No | No | Optional digest-pinned `name@sha256:<64 hex>` stamped into seeded `manifest.yaml` when running `collector seed` without `--image-ref`. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | No | No | OTLP collector endpoint (`host:port`, `http://...`, or `https://...`) for bounded trace export. Unset disables OTLP export. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | No | No | OTLP transport protocol (`grpc` default, or `http/protobuf`). |
+| `OTEL_EXPORTER_OTLP_INSECURE` | No | No | Set `true` to disable TLS for bare `host:port` OTLP endpoints (`http://` endpoints infer insecure automatically). |
+| `TRACEPARENT` | No | No | Fallback W3C `traceparent` header when `request.trace_context` is omitted. |
+| `TRACESTATE` | No | No | Optional fallback W3C `tracestate` header paired with `TRACEPARENT`. |
 
 ## Configuration and deployment
 
@@ -98,6 +117,7 @@ This repository pins `go 1.26.12`. On hosts with a newer default Go toolchain, p
 ```bash
 GOTOOLCHAIN=go1.26.12 make ci
 GOTOOLCHAIN=go1.26.12 make pre-push
+go test -v -count=1 -run TestProducerFixtureConformance ./...
 ```
 
 Contributor setup and repository conventions live in [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md).

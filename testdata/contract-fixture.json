@@ -1,0 +1,557 @@
+{
+  "claim": {
+    "attempt": 1,
+    "collector_kind": "cloudflare",
+    "component_id": "collector-cloudflare",
+    "config_handle": "config:cf-primary",
+    "deadline": "2026-12-07T13:00:00Z",
+    "fencing_token": "1",
+    "generation_id": "canonical-generation-58dd9320007ea9d3",
+    "instance_id": "cf-primary",
+    "scope": {
+      "id": "cloudflare:account:acct-example-001",
+      "kind": "cloudflare_account"
+    },
+    "source_run_id": "run-1",
+    "source_system": "cloudflare",
+    "work_item_id": "work-1"
+  },
+  "facts": [
+    {
+      "kind": "cloudflare_access_app",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "allowed_idp_count": 1,
+        "app_id": "app-example-001",
+        "app_type": "self_hosted",
+        "auto_redirect_to_identity": false,
+        "correlation_anchors": [
+          "app:app-example-001",
+          "hostname:admin.example.com"
+        ],
+        "domain": "admin.example.com",
+        "name": "Admin Portal",
+        "policy_count": 2,
+        "self_hosted_domains": [
+          "admin.example.com"
+        ],
+        "service_auth_enabled": true,
+        "session_duration": "12h"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_access_app:acct-example-001:app-example-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "app-example-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_access_app:acct-example-001:app-example-001"
+    },
+    {
+      "kind": "cloudflare_collection_warning",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "endpoint": "/accounts/acct-example-001/logpush/jobs",
+        "http_status": 403,
+        "outcome": "permission_hidden",
+        "reason": "cloudflare api permission denied",
+        "retryable": false,
+        "warning_kind": "permission_denied"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_collection_warning:acct-example-001:permission_denied:account:564bac83178673b7",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "permission_denied:/accounts/acct-example-001/logpush/jobs",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_collection_warning:acct-example-001:permission_denied:account:564bac83178673b7"
+    },
+    {
+      "kind": "cloudflare_dns_record",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "correlation_anchors": [
+          "hostname:direct.example.com",
+          "target:198.51.100.10"
+        ],
+        "normalized_record_name": "direct.example.com",
+        "normalized_target": "198.51.100.10",
+        "proxiable": true,
+        "proxied": false,
+        "record_id": "rec-a-002",
+        "record_name": "direct.example.com",
+        "record_type": "A",
+        "target": "198.51.100.10",
+        "target_fingerprint": "redacted:hmac-sha256:0b812b64602a9c2a033e7df57afc9786f3cd85dbe31bd914747ebab73106854a",
+        "target_redacted": false,
+        "ttl_seconds": 300,
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-a-002",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "rec-a-002",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-a-002"
+    },
+    {
+      "kind": "cloudflare_dns_record",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "correlation_anchors": [
+          "hostname:app.example.com",
+          "target:example-alb-123456.us-east-1.elb.amazonaws.com"
+        ],
+        "normalized_record_name": "app.example.com",
+        "normalized_target": "example-alb-123456.us-east-1.elb.amazonaws.com",
+        "proxiable": true,
+        "proxied": true,
+        "record_id": "rec-cname-001",
+        "record_name": "app.example.com.",
+        "record_type": "CNAME",
+        "tags": [
+          "edge:public",
+          "env:prod"
+        ],
+        "target": "example-alb-123456.us-east-1.elb.amazonaws.com.",
+        "target_fingerprint": "redacted:hmac-sha256:732929ab0106543ef944d536e49ecf1b5a4369c5a4683c0e78a065c4a82def34",
+        "target_redacted": false,
+        "ttl_seconds": 1,
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-cname-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "rec-cname-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-cname-001"
+    },
+    {
+      "kind": "cloudflare_dns_record",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "correlation_anchors": [
+          "hostname:_verify.example.com"
+        ],
+        "normalized_record_name": "_verify.example.com",
+        "proxiable": false,
+        "proxied": false,
+        "record_id": "rec-txt-003",
+        "record_name": "_verify.example.com",
+        "record_type": "TXT",
+        "target_fingerprint": "redacted:hmac-sha256:ea5cd29fe93acc9a150959b4545e13f7ff15b1a10a667939a1a722e1cf2364d5",
+        "target_redacted": true,
+        "ttl_seconds": 300,
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.target",
+          "reason": "sensitive_dns_record_content"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-txt-003",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "rec-txt-003",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_dns_record:acct-example-001:zone-example-001:rec-txt-003"
+    },
+    {
+      "kind": "cloudflare_edge_rule",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "action": "route",
+        "correlation_anchors": [
+          "origin:example-alb-123456.us-east-1.elb.amazonaws.com",
+          "zone:zone-example-001"
+        ],
+        "description": "Route API hostname to origin port 8443",
+        "enabled": true,
+        "expression_fingerprint": "redacted:hmac-sha256:2f64352be15e9af51a747b3f8b70e4ad6f4257857143941c6394aeb5c76f3f9b",
+        "origin_host_override": "example-alb-123456.us-east-1.elb.amazonaws.com",
+        "origin_port_override": 8443,
+        "phase": "http_request_origin",
+        "priority": 1,
+        "rule_family": "origin_rule",
+        "rule_id": "edge-origin-001",
+        "ruleset_id": "rs-origin-001",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.expression",
+          "reason": "edge_rule_expression_fingerprinted"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:origin_rule:edge-origin-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "edge-origin-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:origin_rule:edge-origin-001"
+    },
+    {
+      "kind": "cloudflare_edge_rule",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "action": "forwarding_url",
+        "correlation_anchors": [
+          "hostname:legacy.example.com",
+          "zone:zone-example-001"
+        ],
+        "enabled": true,
+        "expression_fingerprint": "redacted:hmac-sha256:18c0a7fa18408e080e691265df760f795666dad9ad606096b95c60870c57b11d",
+        "priority": 1,
+        "rule_family": "page_rule",
+        "rule_id": "edge-page-001",
+        "target_hostnames": [
+          "legacy.example.com"
+        ],
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.expression",
+          "reason": "edge_rule_expression_fingerprinted"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:page_rule:edge-page-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "edge-page-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:page_rule:edge-page-001"
+    },
+    {
+      "kind": "cloudflare_edge_rule",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "action": "rewrite",
+        "correlation_anchors": [
+          "zone:zone-example-001"
+        ],
+        "description": "Stamp edge routing header names",
+        "enabled": true,
+        "expression_fingerprint": "redacted:hmac-sha256:2f64352be15e9af51a747b3f8b70e4ad6f4257857143941c6394aeb5c76f3f9b",
+        "modified_header_names": [
+          "X-Edge-Region",
+          "X-Origin-Verify"
+        ],
+        "phase": "http_request_late_transform",
+        "priority": 1,
+        "rule_family": "transform_rule",
+        "rule_id": "edge-transform-001",
+        "ruleset_id": "rs-transform-001",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.expression",
+          "reason": "edge_rule_expression_fingerprinted"
+        },
+        {
+          "field": "payload.modified_header_values",
+          "reason": "header_values_stripped"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:transform_rule:edge-transform-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "edge-transform-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_edge_rule:acct-example-001:zone-example-001:transform_rule:edge-transform-001"
+    },
+    {
+      "kind": "cloudflare_logpush_job",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "correlation_anchors": [
+          "s3:example-edge-logs",
+          "zone:zone-example-001"
+        ],
+        "dataset": "http_requests",
+        "destination_bucket": "example-edge-logs",
+        "destination_fingerprint": "redacted:hmac-sha256:c4286ab43c5c1a7d986158376c798499d19d5227bab93230bd3fcc257b140dc4",
+        "destination_host": "s3.us-east-1.amazonaws.com",
+        "destination_path_prefix": "cloudflare/http_requests",
+        "destination_scheme": "s3",
+        "enabled": true,
+        "frequency": "high",
+        "job_id": "8001",
+        "kind": "edge",
+        "last_complete_at": "2026-12-07T11:55:00Z",
+        "name": "prod-http-s3",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.destination_conf",
+          "reason": "destination_credentials_stripped"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_logpush_job:acct-example-001:zone-example-001:8001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "8001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_logpush_job:acct-example-001:zone-example-001:8001"
+    },
+    {
+      "kind": "cloudflare_waf_ruleset",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "action_counts": {
+          "block": 1
+        },
+        "correlation_anchors": [
+          "zone:zone-example-001"
+        ],
+        "enabled": true,
+        "enabled_rule_count": 1,
+        "kind": "zone",
+        "name": "Custom Admin Guard",
+        "phase": "http_request_firewall_custom",
+        "rule_count": 1,
+        "rule_summaries": [
+          {
+            "action": "block",
+            "category": "custom",
+            "description": "Block unauthorized admin probes",
+            "enabled": true,
+            "expression_fingerprint": "redacted:hmac-sha256:238567f16e3ea93cdea6a2c92fb77af1510097e4164dbd2e7710219a8fa1f57d",
+            "ref": "block-admin-probes",
+            "rule_id": "waf-rule-custom-001"
+          }
+        ],
+        "ruleset_id": "rs-waf-custom-002",
+        "version": "3",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.rule_summaries.expression",
+          "reason": "waf_expression_fingerprinted"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_waf_ruleset:acct-example-001:zone-example-001:rs-waf-custom-002",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "rs-waf-custom-002",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_waf_ruleset:acct-example-001:zone-example-001:rs-waf-custom-002"
+    },
+    {
+      "kind": "cloudflare_waf_ruleset",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "action_counts": {
+          "execute": 1
+        },
+        "correlation_anchors": [
+          "zone:zone-example-001"
+        ],
+        "enabled": true,
+        "enabled_rule_count": 1,
+        "kind": "zone",
+        "managed_ruleset_refs": [
+          "efb7b8c949ac4650a09736fc376e9aee"
+        ],
+        "name": "Managed WAF Baseline",
+        "phase": "http_request_firewall_managed",
+        "rule_count": 1,
+        "rule_summaries": [
+          {
+            "action": "execute",
+            "category": "managed",
+            "description": "Execute Cloudflare Managed Ruleset",
+            "enabled": true,
+            "expression_fingerprint": "redacted:hmac-sha256:f0be6791b0bf6be84366fae04df9e0ea3f461fa917fd4c7ee21d36c589e5e315",
+            "ref": "cf-managed-owasp",
+            "rule_id": "waf-rule-exec-001"
+          }
+        ],
+        "ruleset_id": "rs-waf-managed-001",
+        "version": "1",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "redactions": [
+        {
+          "field": "payload.rule_summaries.expression",
+          "reason": "waf_expression_fingerprinted"
+        }
+      ],
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_waf_ruleset:acct-example-001:zone-example-001:rs-waf-managed-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "rs-waf-managed-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_waf_ruleset:acct-example-001:zone-example-001:rs-waf-managed-001"
+    },
+    {
+      "kind": "cloudflare_zero_trust_tunnel",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "connection_count": 2,
+        "connector_versions": [
+          "2026.2.0"
+        ],
+        "correlation_anchors": [
+          "hostname:internal.example.com",
+          "tunnel:tun-example-001"
+        ],
+        "created_at": "2026-01-15T12:00:00Z",
+        "ingress_hostnames": [
+          "internal.example.com"
+        ],
+        "name": "prod-edge-tunnel",
+        "origin_services": [
+          "http://origin.example.test:8080"
+        ],
+        "remote_config": true,
+        "status": "healthy",
+        "tunnel_id": "tun-example-001",
+        "tunnel_type": "cfd_tunnel"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_zero_trust_tunnel:acct-example-001:tun-example-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "tun-example-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_zero_trust_tunnel:acct-example-001:tun-example-001"
+    },
+    {
+      "kind": "cloudflare_zone",
+      "observed_at": "2000-01-01T00:00:00Z",
+      "payload": {
+        "account_id": "acct-example-001",
+        "account_name": "Example Edge Account",
+        "always_use_https": true,
+        "correlation_anchors": [
+          "dns:example.com",
+          "zone:zone-example-001"
+        ],
+        "development_mode": false,
+        "min_tls_version": "1.2",
+        "name_servers": [
+          "ada.ns.cloudflare.com",
+          "bob.ns.cloudflare.com"
+        ],
+        "original_name_servers": [
+          "ns1.legacy-dns.example.net"
+        ],
+        "paused": false,
+        "plan_name": "Enterprise",
+        "status": "active",
+        "tls_mode": "strict",
+        "type": "full",
+        "zone_id": "zone-example-001",
+        "zone_name": "example.com"
+      },
+      "schema_version": "1.0.0",
+      "source_confidence": "reported",
+      "source_ref": {
+        "fact_key": "cloudflare:cloudflare_zone:acct-example-001:zone-example-001",
+        "generation_id": "canonical-generation-58dd9320007ea9d3",
+        "record_id": "zone-example-001",
+        "scope_id": "cloudflare:account:acct-example-001",
+        "source_system": "cloudflare",
+        "uri": "https://cloudflare.example.test/client/v4"
+      },
+      "stable_key": "cloudflare:cloudflare_zone:acct-example-001:zone-example-001"
+    }
+  ],
+  "generation": {
+    "freshness_hint": "snapshot",
+    "id": "canonical-generation-58dd9320007ea9d3",
+    "observed_at": "2000-01-01T00:00:00Z"
+  },
+  "protocol_version": "collector-sdk/v1alpha3",
+  "state": "partial",
+  "statuses": [
+    {
+      "class": "warning",
+      "fact_count": 13,
+      "partial": true,
+      "warning_count": 1
+    }
+  ]
+}

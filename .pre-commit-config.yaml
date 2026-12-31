@@ -29,7 +29,7 @@ repos:
         args: ["--maxkb=1024"]
 
   - repo: https://github.com/eshu-hq/eshu-agent-kit
-    rev: 149869be067049997fb2bc41556a408ec4c76ea1  # frozen: proof-gate (#182)
+    rev: 149869be067049997fb2bc41556a408ec4c76ea1  # frozen: proof-gate
     hooks:
       - id: proof-gate
         stages: [pre-push]

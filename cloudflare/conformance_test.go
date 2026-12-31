@@ -4,6 +4,7 @@
 package cloudflare
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 	"gopkg.in/yaml.v3"
 )
+
+var conformanceObservedAt = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
 func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFactContext, []string, map[string]json.RawMessage) {
 	t.Helper()
@@ -54,67 +57,261 @@ func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFac
 	return manifest, coreFacts, reserved, schemas
 }
 
-func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
-	t.Parallel()
+func newConformanceAPIServer(t *testing.T, denyAccessApps bool) *httptest.Server {
+	t.Helper()
 
-	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	key := testRedactionKey(t)
-
-	// 1) Collect complete fixture (7 non-warning cloudflare_* fact kinds).
-	completeSrc, err := NewClaimedSource(SourceConfig{
-		CollectorInstanceID: "cf-primary",
-		AccountID:           "acct-example-001",
-		Provider:            loadTestFixtureProvider(t),
-		RedactionKey:        key,
-		Now:                 func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	completeRes, _, err := completeSrc.Collect(context.Background(), testClaim("gen-complete"), grant.Grant{})
-	if err != nil {
-		t.Fatalf("Collect(complete) error = %v", err)
-	}
-	completeRes.ProtocolVersion = collector.ProtocolVersionV1Alpha3
-
-	// 2) Collect partial live mock covering cloudflare_collection_warning (HTTP 403).
-	partialSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/zones":
 			writeJSONResponse(t, w, map[string]any{
 				"success": true,
-				"result":  []map[string]any{{"id": "z-1", "name": "example.com", "status": "active", "account": map[string]any{"id": "acct-example-001"}}},
+				"result": []map[string]any{{
+					"id":                    "zone-example-001",
+					"name":                  "example.com",
+					"status":                "active",
+					"paused":                false,
+					"type":                  "full",
+					"development_mode":      0,
+					"name_servers":          []string{"ada.ns.cloudflare.com", "bob.ns.cloudflare.com"},
+					"original_name_servers": []string{"ns1.legacy-dns.example.net"},
+					"account":               map[string]any{"id": "acct-example-001", "name": "Example Edge Account"},
+					"plan":                  map[string]any{"name": "Enterprise"},
+				}},
+				"result_info": map[string]any{"page": 1, "per_page": 100, "total_pages": 1, "total_count": 1},
 			})
-		case "/zones/z-1/settings":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": []map[string]any{{"id": "ssl", "value": "strict"}}})
-		case "/zones/z-1/dns_records", "/zones/z-1/rulesets", "/zones/z-1/pagerules", "/zones/z-1/logpush/jobs",
-			"/accounts/acct-example-001/cfd_tunnel", "/accounts/acct-example-001/logpush/jobs":
-			writeJSONResponse(t, w, map[string]any{"success": true, "result": []any{}})
+		case "/zones/zone-example-001/settings":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{
+					{"id": "ssl", "value": "strict"},
+					{"id": "min_tls_version", "value": "1.2"},
+					{"id": "always_use_https", "value": "on"},
+				},
+			})
+		case "/zones/zone-example-001/dns_records":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{
+					{
+						"id": "rec-cname-001", "name": "app.example.com.", "type": "CNAME",
+						"proxied": true, "proxiable": true,
+						"content": "example-alb-123456.us-east-1.elb.amazonaws.com.", "ttl": 1,
+						"tags": []string{"env:prod", "edge:public"},
+					},
+					{
+						"id": "rec-a-002", "name": "direct.example.com", "type": "A",
+						"proxied": false, "proxiable": true,
+						"content": "198.51.100.10", "ttl": 300,
+					},
+					{
+						"id": "rec-txt-003", "name": "_verify.example.com", "type": "TXT",
+						"proxied": false, "proxiable": false,
+						"content": "eshu-synthetic-verification-record", "ttl": 300,
+					},
+				},
+				"result_info": map[string]any{"page": 1, "per_page": 100, "total_pages": 1, "total_count": 3},
+			})
+		case "/zones/zone-example-001/rulesets":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{
+					{"id": "rs-waf-managed-001", "name": "Managed WAF Baseline", "kind": "zone", "phase": "http_request_firewall_managed", "version": "1"},
+					{"id": "rs-waf-custom-002", "name": "Custom Admin Guard", "kind": "zone", "phase": "http_request_firewall_custom", "version": "3"},
+					{"id": "rs-origin-001", "name": "Origin API Route", "kind": "zone", "phase": "http_request_origin", "version": "1"},
+					{"id": "rs-transform-001", "name": "Transform Edge Headers", "kind": "zone", "phase": "http_request_late_transform", "version": "1"},
+				},
+				"result_info": map[string]any{"page": 1, "per_page": 100, "total_pages": 1, "total_count": 4},
+			})
+		case "/zones/zone-example-001/rulesets/rs-waf-managed-001":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": map[string]any{
+					"id": "rs-waf-managed-001", "name": "Managed WAF Baseline", "kind": "zone", "phase": "http_request_firewall_managed", "version": "1",
+					"rules": []map[string]any{{
+						"id": "waf-rule-exec-001", "ref": "cf-managed-owasp", "action": "execute", "enabled": true,
+						"description":       "Execute Cloudflare Managed Ruleset",
+						"expression":        `true`,
+						"categories":        []string{"managed"},
+						"action_parameters": map[string]any{"id": "efb7b8c949ac4650a09736fc376e9aee"},
+					}},
+				},
+			})
+		case "/zones/zone-example-001/rulesets/rs-waf-custom-002":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": map[string]any{
+					"id": "rs-waf-custom-002", "name": "Custom Admin Guard", "kind": "zone", "phase": "http_request_firewall_custom", "version": "3",
+					"rules": []map[string]any{{
+						"id": "waf-rule-custom-001", "ref": "block-admin-probes", "action": "block", "enabled": true,
+						"description": "Block unauthorized admin probes",
+						"expression":  `(http.host eq "admin.example.com")`,
+						"categories":  []string{"custom"},
+					}},
+				},
+			})
+		case "/zones/zone-example-001/rulesets/rs-origin-001":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": map[string]any{
+					"id": "rs-origin-001", "name": "Origin API Route", "kind": "zone", "phase": "http_request_origin", "version": "1",
+					"rules": []map[string]any{{
+						"id": "edge-origin-001", "action": "route", "enabled": true,
+						"description": "Route API hostname to origin port 8443",
+						"expression":  `(http.host eq "app.example.com")`,
+						"action_parameters": map[string]any{
+							"origin": map[string]any{"host": "example-alb-123456.us-east-1.elb.amazonaws.com", "port": 8443},
+						},
+					}},
+				},
+			})
+		case "/zones/zone-example-001/rulesets/rs-transform-001":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": map[string]any{
+					"id": "rs-transform-001", "name": "Transform Edge Headers", "kind": "zone", "phase": "http_request_late_transform", "version": "1",
+					"rules": []map[string]any{{
+						"id": "edge-transform-001", "action": "rewrite", "enabled": true,
+						"description": "Stamp edge routing header names",
+						"expression":  `(http.host eq "app.example.com")`,
+						"action_parameters": map[string]any{
+							"headers": map[string]any{
+								"X-Edge-Region":   map[string]any{"operation": "set", "value": "us-east"},
+								"X-Origin-Verify": map[string]any{"operation": "set", "value": "synthetic-value"},
+							},
+						},
+					}},
+				},
+			})
+		case "/zones/zone-example-001/pagerules":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "edge-page-001", "status": "active", "priority": 1,
+					"targets": []map[string]any{{
+						"target":     "url",
+						"constraint": map[string]any{"operator": "matches", "value": "https://legacy.example.com/*"},
+					}},
+					"actions": []map[string]any{{"id": "forwarding_url"}},
+				}},
+			})
+		case "/zones/zone-example-001/logpush/jobs":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "8001", "name": "prod-http-s3", "dataset": "http_requests", "enabled": true,
+					"destination_conf": "s3://example-edge-logs/cloudflare/http_requests?region=us-east-1",
+					"frequency":        "high", "kind": "edge", "last_complete": "2026-12-07T11:55:00Z",
+				}},
+			})
+		case "/accounts/acct-example-001/cfd_tunnel":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "tun-example-001", "name": "prod-edge-tunnel", "status": "healthy",
+					"tun_type": "cfd_tunnel", "remote_config": true, "created_at": "2026-01-15T12:00:00Z",
+					"connections": []map[string]any{{"client_version": "2026.2.0"}, {"client_version": "2026.2.0"}},
+				}},
+			})
+		case "/accounts/acct-example-001/cfd_tunnel/tun-example-001/configurations":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": map[string]any{
+					"config": map[string]any{
+						"ingress": []map[string]any{{
+							"hostname": "internal.example.com",
+							"service":  "http://internal-svc.local:8080",
+						}},
+					},
+				},
+			})
 		case "/accounts/acct-example-001/access/apps":
-			w.WriteHeader(http.StatusForbidden)
+			if denyAccessApps {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result": []map[string]any{{
+					"id": "app-example-001", "name": "Admin Portal", "type": "self_hosted",
+					"domain": "admin.example.com", "self_hosted_domains": []string{"admin.example.com"},
+					"session_duration": "12h", "allowed_idps": []string{"idp-1"},
+					"auto_redirect_to_identity": false,
+					"policies":                  []map[string]any{{"decision": "non_identity"}, {"decision": "allow"}},
+				}},
+			})
+		case "/accounts/acct-example-001/logpush/jobs":
+			writeJSONResponse(t, w, map[string]any{
+				"success": true,
+				"result":  []any{},
+			})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer partialSrv.Close()
-	liveClient, _ := NewClient(ClientConfig{BaseURL: partialSrv.URL, Token: "tok"})
-	partialSrc, _ := NewClaimedSource(SourceConfig{
+}
+
+func collectConformanceFixture(t *testing.T, generationID string, denyAccessApps bool) sdk.Result {
+	t.Helper()
+
+	srv := newConformanceAPIServer(t, denyAccessApps)
+	defer srv.Close()
+
+	client, err := NewClient(ClientConfig{
+		BaseURL:         srv.URL,
+		Token:           "tok",
+		ZoneConcurrency: 1,
+		Now:             func() time.Time { return conformanceObservedAt },
+	})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	src, err := NewClaimedSource(SourceConfig{
 		CollectorInstanceID: "cf-primary",
 		AccountID:           "acct-example-001",
-		Provider:            liveClient,
-		RedactionKey:        key,
-		Now:                 func() time.Time { return now },
+		Provider:            client,
+		RedactionKey:        testRedactionKey(t),
+		Now:                 func() time.Time { return conformanceObservedAt },
 	})
-	partialRes, _, err := partialSrc.Collect(context.Background(), testClaim("gen-partial"), grant.Grant{})
 	if err != nil {
-		t.Fatalf("Collect(partial) error = %v", err)
+		t.Fatalf("NewClaimedSource() error = %v", err)
 	}
-	partialRes.ProtocolVersion = collector.ProtocolVersionV1Alpha3
+	res, _, err := src.Collect(context.Background(), testClaim(generationID), grant.Grant{})
+	if err != nil {
+		t.Fatalf("Collect(%s) error = %v", generationID, err)
+	}
+	res.ProtocolVersion = collector.ProtocolVersionV1Alpha3
+	return res
+}
+
+func collectConformanceFixtures(t *testing.T) []sdk.Result {
+	t.Helper()
+	return []sdk.Result{
+		collectConformanceFixture(t, "gen-complete", false),
+		collectConformanceFixture(t, "gen-partial", true),
+	}
+}
+
+func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
+	t.Parallel()
+
+	fixtures := collectConformanceFixtures(t)
+	repeat := collectConformanceFixture(t, "gen-complete", false)
+	rawFirst, err := json.Marshal(fixtures[0])
+	if err != nil {
+		t.Fatalf("json.Marshal(fixtures[0]) error = %v", err)
+	}
+	rawRepeat, err := json.Marshal(repeat)
+	if err != nil {
+		t.Fatalf("json.Marshal(repeat) error = %v", err)
+	}
+	if !bytes.Equal(rawFirst, rawRepeat) {
+		t.Fatal("HTTP conformance fixture output is not deterministic across runs")
+	}
 
 	manifest, coreFacts, reserved, schemas := conformanceInputs(t)
 	report := conformance.Run(conformance.Request{
 		Manifest:          manifest,
-		Fixtures:          []sdk.Result{completeRes, partialRes},
+		Fixtures:          fixtures,
 		Mode:              conformance.ModeFixture,
 		ReservedFactKinds: reserved,
 		CoreFacts:         coreFacts,
@@ -125,7 +322,7 @@ func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
 	}
 
 	seenKinds := make(map[string]bool, 8)
-	for _, res := range []sdk.Result{completeRes, partialRes} {
+	for _, res := range fixtures {
 		if err := conformance.ValidatePayloadSchemas(schemas, res); err != nil {
 			t.Fatalf("ValidatePayloadSchemas() error = %v", err)
 		}
@@ -140,8 +337,8 @@ func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
 	}
 
 	// Negative proof: deleting a required field fails schema validation closed.
-	broken := completeRes
-	broken.Facts = append([]sdk.Fact(nil), completeRes.Facts...)
+	broken := fixtures[0]
+	broken.Facts = append([]sdk.Fact(nil), fixtures[0].Facts...)
 	brokenPayload := make(map[string]any, len(broken.Facts[0].Payload))
 	for k, v := range broken.Facts[0].Payload {
 		brokenPayload[k] = v
