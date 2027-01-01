@@ -141,6 +141,6 @@ Replace `<published-amd64-digest>` with the published GHCR digest verified via `
 `0.1.1` normalizes the component identity and raises the core compatibility floor for `eshu-registry` publication (`eshu-hq/eshu#13817`):
 
 - **Component ID rename:** `collector-cloudflare` is now `dev.eshu.collector.cloudflare`. Update `componentExtensionCollector.allowIds`, `extensionEgressPolicyJSON` (`componentId`), and each activation's `componentId` and `componentVersion` (`"0.1.1"`).
-- **Grant reissue:** `grant.Check` requires exact `producer_id` and `version` match, so reissue core producer grants for `dev.eshu.collector.cloudflare` at version `0.1.1` (see [grant.example.json](../grant.example.json)).
+- **Grant reissue:** `grant.Check` requires exact `producer_id` and `version` match, so reissue core producer grants for `dev.eshu.collector.cloudflare` at version `0.1.1` (see [grant/grant.go](../grant/grant.go)).
 - **Core floor:** `spec.compatibleCore` is raised from `>=0.0.5 <0.2.0` to `>=0.1.1 <0.2.0`; Eshu core must be `>=0.1.1` before activating `0.1.1`.
 - **Release digest pinning:** `manifest.yaml` is prepared on `main` before cutting the `v0.1.1` tag; after `.github/workflows/release.yml` publishes and signs `v0.1.1`, a follow-up PR pins the real GHCR `@sha256:<digest>` into `manifest.yaml` before registry publication.
