@@ -15,7 +15,7 @@ spec:
     adapter: process
   artifacts:
     - platform: linux/amd64
-      image: ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      image: ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:b4aa36b0de64319af3145beaedefe334a7209410d9d36f3064b7f48c0b6759b5
   emittedFacts:
     - kind: cloudflare_zone
       payloadSchemaRef: cloudflare_zone

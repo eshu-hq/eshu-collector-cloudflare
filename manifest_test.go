@@ -175,12 +175,9 @@ func TestManifestReleaseProvenance(t *testing.T) {
 	}
 }
 
-// TestManifestArtifactDigestFormat verifies every artifact image matches a
-// lowercase sha256 digest syntax (`@sha256:<64 lowercase hex>`) rather than a
-// mutable tag. During pre-tag release prep the manifest may carry the
-// pre-release all-zero digest until v0.1.1 is tagged and published to GHCR;
-// the follow-up digest-pin PR commits the real published digest and re-enables
-// non-zero sentinel enforcement.
+// TestManifestArtifactDigestFormat verifies every artifact image is pinned by
+// a real non-zero lowercase sha256 digest (`@sha256:<64 lowercase hex>`) rather
+// than a mutable tag or the pre-release all-zero placeholder.
 func TestManifestArtifactDigestFormat(t *testing.T) {
 	t.Parallel()
 
@@ -188,6 +185,9 @@ func TestManifestArtifactDigestFormat(t *testing.T) {
 	for _, artifact := range manifest.Spec.Artifacts {
 		if !digestPattern.MatchString(artifact.Image) {
 			t.Fatalf("artifact image %q does not match @sha256:<64 lowercase hex>", artifact.Image)
+		}
+		if strings.HasSuffix(artifact.Image, "@sha256:"+strings.Repeat("0", 64)) {
+			t.Fatalf("artifact image %q still carries the all-zero placeholder digest", artifact.Image)
 		}
 	}
 	for name, bad := range map[string]string{
