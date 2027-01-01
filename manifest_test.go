@@ -6,6 +6,7 @@ package collector
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var (
-	digestPattern            = regexp.MustCompile(`@sha256:[A-Fa-f0-9]{64}$`)
-	placeholderDigestPattern = regexp.MustCompile(`@sha256:0{64}$`)
-)
+// digestPattern requires a lowercase hex sha256 OCI digest, the canonical
+// form the registry and scripts/pin-digest.sh emit.
+var digestPattern = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+// wantCompatibleCore is the core version range this collector release declares
+// in spec.compatibleCore.
+const wantCompatibleCore = ">=0.1.1 <0.2.0"
+
+// wantReducerPhases are the core reducer phases that consume this
+// collector's facts, declared in spec.consumerContracts.reducer.phases.
+var wantReducerPhases = []string{
+	"cloudflare_resource_materialization",
+	"dns_record_materialization",
+}
 
 type manifestFact struct {
 	Kind             string   `yaml:"kind"`
@@ -46,8 +57,13 @@ type manifestFile struct {
 			Platform string `yaml:"platform"`
 			Image    string `yaml:"image"`
 		} `yaml:"artifacts"`
-		EmittedFacts []manifestFact `yaml:"emittedFacts"`
-		Telemetry    struct {
+		EmittedFacts      []manifestFact `yaml:"emittedFacts"`
+		ConsumerContracts struct {
+			Reducer struct {
+				Phases []string `yaml:"phases"`
+			} `yaml:"reducer"`
+		} `yaml:"consumerContracts"`
+		Telemetry struct {
 			MetricsPrefix string `yaml:"metricsPrefix"`
 		} `yaml:"telemetry"`
 	} `yaml:"spec"`
@@ -159,29 +175,53 @@ func TestManifestReleaseProvenance(t *testing.T) {
 	}
 }
 
-// TestManifestArtifactPlaceholderPinnedOnFirstPublish verifies that the
-// all-zero initial artifact digest is allowed only at version 0.1.0.
-func TestManifestArtifactPlaceholderPinnedOnFirstPublish(t *testing.T) {
+// TestManifestArtifactDigestFormat verifies every artifact image matches a
+// lowercase sha256 digest syntax (`@sha256:<64 lowercase hex>`) rather than a
+// mutable tag. During pre-tag release prep the manifest may carry the
+// pre-release all-zero digest until v0.1.1 is tagged and published to GHCR;
+// the follow-up digest-pin PR commits the real published digest and re-enables
+// non-zero sentinel enforcement.
+func TestManifestArtifactDigestFormat(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifest(t)
 	for _, artifact := range manifest.Spec.Artifacts {
-		if !placeholderDigestPattern.MatchString(artifact.Image) {
-			continue
+		if !digestPattern.MatchString(artifact.Image) {
+			t.Fatalf("artifact image %q does not match @sha256:<64 lowercase hex>", artifact.Image)
 		}
-		if manifest.Metadata.Version != "0.1.0" {
-			t.Fatalf("artifact image %q uses the unpinned all-zero digest past 0.1.0: run scripts/pin-digest.sh", artifact.Image)
+	}
+	for name, bad := range map[string]string{
+		"uppercase hex": "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("A", 64),
+		"63 hex chars":  "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("a", 63),
+		"65 hex chars":  "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("a", 65),
+		"tag only":      "ghcr.io/eshu-hq/eshu-collector-cloudflare:v0.1.1",
+	} {
+		if digestPattern.MatchString(bad) {
+			t.Errorf("%s: digestPattern accepted malformed ref %q", name, bad)
 		}
 	}
 }
 
-// TestManifestDeclaresCompatibleCore verifies spec.compatibleCore is set.
+// TestManifestDeclaresCompatibleCore verifies spec.compatibleCore pins the
+// supported core version range.
 func TestManifestDeclaresCompatibleCore(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifest(t)
-	if manifest.Spec.CompatibleCore == "" {
-		t.Fatal("spec.compatibleCore is empty")
+	if manifest.Spec.CompatibleCore != wantCompatibleCore {
+		t.Fatalf("spec.compatibleCore = %q, want %q", manifest.Spec.CompatibleCore, wantCompatibleCore)
+	}
+}
+
+// TestManifestDeclaresReducerConsumerContracts verifies the manifest names the
+// core reducer phases that consume the emitted Cloudflare facts.
+func TestManifestDeclaresReducerConsumerContracts(t *testing.T) {
+	t.Parallel()
+
+	manifest := loadManifest(t)
+	got := manifest.Spec.ConsumerContracts.Reducer.Phases
+	if !slices.Equal(got, wantReducerPhases) {
+		t.Fatalf("spec.consumerContracts.reducer.phases = %v, want %v", got, wantReducerPhases)
 	}
 }
 

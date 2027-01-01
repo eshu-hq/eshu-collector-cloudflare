@@ -23,6 +23,15 @@ import (
 
 var conformanceObservedAt = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
+// reducerPhaseForKind maps each Cloudflare fact kind to its core reducer_domain
+// from eshu-hq/eshu specs/fact-kind-registry.v1.yaml (families.cloudflare).
+func reducerPhaseForKind(kind string) string {
+	if kind == "cloudflare_dns_record" {
+		return "dns_record_materialization"
+	}
+	return "cloudflare_resource_materialization"
+}
+
 func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFactContext, []string, map[string]json.RawMessage) {
 	t.Helper()
 
@@ -30,7 +39,6 @@ func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFac
 	if err := yaml.Unmarshal(collector.ManifestYAML, &manifest); err != nil {
 		t.Fatalf("yaml.Unmarshal(ManifestYAML) error = %v", err)
 	}
-	manifest.Spec.ConsumerContracts.Reducer.Phases = []string{conformance.SourceEvidenceOnlyReducerPhase}
 
 	reserved := make([]string, 0, len(manifest.Spec.EmittedFacts))
 	auths := make([]conformance.CoreFactAuthorization, 0, len(manifest.Spec.EmittedFacts))
@@ -45,7 +53,7 @@ func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFac
 		auths = append(auths, conformance.CoreFactAuthorization{
 			Kind:             family.Kind,
 			Emissions:        []conformance.CoreFactEmission{{CollectorKind: CollectorKind, SchemaVersions: family.SchemaVersions}},
-			ReducerPhases:    []string{conformance.SourceEvidenceOnlyReducerPhase},
+			ReducerPhases:    []string{reducerPhaseForKind(family.Kind)},
 			PayloadSchemaRef: family.Kind,
 		})
 	}

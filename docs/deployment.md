@@ -1,6 +1,6 @@
 # Deploying eshu-collector-cloudflare
 
-This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `collector-cloudflare` as an Eshu extension collector.
+This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `dev.eshu.collector.cloudflare` as an Eshu extension collector.
 
 ## Environment variables
 
@@ -71,29 +71,29 @@ The collector binary bootstraps telemetry per invocation via `github.com/eshu-hq
 
 ## Helm configuration (`componentExtensionCollector`)
 
-Wire `collector-cloudflare` into Eshu's Helm chart alongside the Cloudflare secrets in a Kubernetes `Secret`:
+Wire `dev.eshu.collector.cloudflare` into Eshu's Helm chart alongside the Cloudflare secrets in a Kubernetes `Secret`:
 
 ```yaml
 componentExtensionCollector:
   enabled: true
   trustMode: allowlist
   allowIds:
-    - collector-cloudflare
+    - dev.eshu.collector.cloudflare
   allowPublishers:
     - eshu-hq
   extensionEgressPolicyJSON: |
     {
       "rules": [
         {
-          "componentId": "collector-cloudflare",
+          "componentId": "dev.eshu.collector.cloudflare",
           "allowedHosts": ["api.cloudflare.com"]
         }
       ]
     }
   activations:
     - instanceId: cloudflare-prod
-      componentId: collector-cloudflare
-      componentVersion: "0.1.0"
+      componentId: dev.eshu.collector.cloudflare
+      componentVersion: "0.1.1"
       mode: seed-and-host
       seed:
         image: ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:<published-amd64-digest>
@@ -135,3 +135,12 @@ componentExtensionCollector:
 ```
 
 Replace `<published-amd64-digest>` with the published GHCR digest verified via `cosign` and `gh attestation verify` from the release workflow, and `<cloudflare-account-id>` with the target Cloudflare account ID.
+
+## Upgrading from 0.1.0
+
+`0.1.1` normalizes the component identity and raises the core compatibility floor for `eshu-registry` publication (`eshu-hq/eshu#13817`):
+
+- **Component ID rename:** `collector-cloudflare` is now `dev.eshu.collector.cloudflare`. Update `componentExtensionCollector.allowIds`, `extensionEgressPolicyJSON` (`componentId`), and each activation's `componentId` and `componentVersion` (`"0.1.1"`).
+- **Grant reissue:** `grant.Check` requires exact `producer_id` and `version` match, so reissue core producer grants for `dev.eshu.collector.cloudflare` at version `0.1.1` (see [grant/grant.go](../grant/grant.go)).
+- **Core floor:** `spec.compatibleCore` is raised from `>=0.0.5 <0.2.0` to `>=0.1.1 <0.2.0`; Eshu core must be `>=0.1.1` before activating `0.1.1`.
+- **Release digest pinning:** `manifest.yaml` is prepared on `main` before cutting the `v0.1.1` tag; after `.github/workflows/release.yml` publishes and signs `v0.1.1`, a follow-up PR pins the real GHCR `@sha256:<digest>` into `manifest.yaml` before registry publication.

@@ -12,9 +12,9 @@ import (
 
 const (
 	// ProducerID is the component identity from manifest.yaml metadata.id.
-	ProducerID = "collector-cloudflare"
+	ProducerID = "dev.eshu.collector.cloudflare"
 	// Version is the manifest producer version admitted at emission.
-	Version = "0.1.0"
+	Version = "0.1.1"
 	// Scope matches spec.collectorKinds[0] in manifest.yaml.
 	Scope = "cloudflare"
 	// SchemaVersionV1 is the schema version every covered kind carries.

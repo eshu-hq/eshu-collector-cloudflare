@@ -10,7 +10,7 @@ import (
 const (
 	// ComponentID is this collector's manifest identity. It stays in sync with
 	// manifest.yaml metadata.id.
-	ComponentID = "collector-cloudflare"
+	ComponentID = "dev.eshu.collector.cloudflare"
 	// CollectorKind is the Cloudflare collector family.
 	CollectorKind = "cloudflare"
 	// SourceSystem names the observed source: the Cloudflare REST API v4.

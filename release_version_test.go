@@ -39,7 +39,7 @@ func TestReleaseVersionStepComparesTagWithManifest(t *testing.T) {
 	}
 	script := versionStepRun(t)
 	manifest := func(version string) string {
-		return "apiVersion: eshu.dev/v1alpha1\nmetadata:\n  id: collector-cloudflare\n  version: " + version + "\nspec:\n  version: 9.9.9\n"
+		return "apiVersion: eshu.dev/v1alpha1\nmetadata:\n  id: dev.eshu.collector.cloudflare\n  version: " + version + "\nspec:\n  version: 9.9.9\n"
 	}
 	for name, tc := range map[string]struct {
 		manifest string
