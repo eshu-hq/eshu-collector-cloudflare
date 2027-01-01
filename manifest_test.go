@@ -175,15 +175,29 @@ func TestManifestReleaseProvenance(t *testing.T) {
 	}
 }
 
-// TestManifestArtifactDigestFormat verifies every artifact image is pinned by
-// a well-formed lowercase sha256 digest rather than a tag.
+// TestManifestArtifactDigestFormat verifies every artifact image matches a
+// lowercase sha256 digest syntax (`@sha256:<64 lowercase hex>`) rather than a
+// mutable tag. During pre-tag release prep the manifest may carry the
+// pre-release all-zero digest until v0.1.1 is tagged and published to GHCR;
+// the follow-up digest-pin PR commits the real published digest and re-enables
+// non-zero sentinel enforcement.
 func TestManifestArtifactDigestFormat(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifest(t)
 	for _, artifact := range manifest.Spec.Artifacts {
 		if !digestPattern.MatchString(artifact.Image) {
-			t.Fatalf("artifact image %q is not pinned by @sha256:<64 lowercase hex>", artifact.Image)
+			t.Fatalf("artifact image %q does not match @sha256:<64 lowercase hex>", artifact.Image)
+		}
+	}
+	for name, bad := range map[string]string{
+		"uppercase hex": "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("A", 64),
+		"63 hex chars":  "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("a", 63),
+		"65 hex chars":  "ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:" + strings.Repeat("a", 65),
+		"tag only":      "ghcr.io/eshu-hq/eshu-collector-cloudflare:v0.1.1",
+	} {
+		if digestPattern.MatchString(bad) {
+			t.Errorf("%s: digestPattern accepted malformed ref %q", name, bad)
 		}
 	}
 }
