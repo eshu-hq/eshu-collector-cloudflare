@@ -67,6 +67,9 @@ spec:
         - reported
   consumerContracts:
     reducer:
+      # Derived from eshu-hq/eshu specs/fact-kind-registry.v1.yaml
+      # (families.cloudflare: cloudflare_resource_materialization, with
+      # cloudflare_dns_record overridden to dns_record_materialization).
       phases:
         - cloudflare_resource_materialization
         - dns_record_materialization
