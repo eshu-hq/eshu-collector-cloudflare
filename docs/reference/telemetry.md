@@ -30,7 +30,7 @@ flowchart LR
 | `service.name` | `eshu-collector-cloudflare` |
 | `service.namespace` | `eshu` (`telemetrycontract.DefaultServiceNamespace`) |
 | `service.version` | Collector version from `grant.Version` (locked to `manifest.yaml` `metadata.version`) |
-| `component` | `collector-cloudflare` (`collector.ComponentID`) |
+| `component` | `dev.eshu.collector.cloudflare` (`collector.ComponentID`) |
 | `runtime_role` | `collector` |
 | Instrumentation scope | `github.com/eshu-hq/eshu-collector-cloudflare/cloudflare` |
 

@@ -1,7 +1,7 @@
 {
   "protocol_version": "collector-sdk/v1alpha3",
   "claim": {
-    "component_id": "collector-cloudflare",
+    "component_id": "dev.eshu.collector.cloudflare",
     "instance_id": "cloudflare-primary",
     "collector_kind": "cloudflare",
     "source_system": "cloudflare",

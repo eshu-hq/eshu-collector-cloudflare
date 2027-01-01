@@ -6,6 +6,7 @@ package collector
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,10 +14,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var (
-	digestPattern            = regexp.MustCompile(`@sha256:[A-Fa-f0-9]{64}$`)
-	placeholderDigestPattern = regexp.MustCompile(`@sha256:0{64}$`)
-)
+// digestPattern requires a lowercase hex sha256 OCI digest, the canonical
+// form the registry and scripts/pin-digest.sh emit.
+var digestPattern = regexp.MustCompile(`@sha256:[0-9a-f]{64}$`)
+
+// wantCompatibleCore is the core version range this collector release declares
+// in spec.compatibleCore.
+const wantCompatibleCore = ">=0.1.1 <0.2.0"
+
+// wantReducerPhases are the core reducer phases that consume this
+// collector's facts, declared in spec.consumerContracts.reducer.phases.
+var wantReducerPhases = []string{
+	"cloudflare_resource_materialization",
+	"dns_record_materialization",
+}
 
 type manifestFact struct {
 	Kind             string   `yaml:"kind"`
@@ -46,8 +57,13 @@ type manifestFile struct {
 			Platform string `yaml:"platform"`
 			Image    string `yaml:"image"`
 		} `yaml:"artifacts"`
-		EmittedFacts []manifestFact `yaml:"emittedFacts"`
-		Telemetry    struct {
+		EmittedFacts      []manifestFact `yaml:"emittedFacts"`
+		ConsumerContracts struct {
+			Reducer struct {
+				Phases []string `yaml:"phases"`
+			} `yaml:"reducer"`
+		} `yaml:"consumerContracts"`
+		Telemetry struct {
 			MetricsPrefix string `yaml:"metricsPrefix"`
 		} `yaml:"telemetry"`
 	} `yaml:"spec"`
@@ -159,29 +175,39 @@ func TestManifestReleaseProvenance(t *testing.T) {
 	}
 }
 
-// TestManifestArtifactPlaceholderPinnedOnFirstPublish verifies that the
-// all-zero initial artifact digest is allowed only at version 0.1.0.
-func TestManifestArtifactPlaceholderPinnedOnFirstPublish(t *testing.T) {
+// TestManifestArtifactDigestFormat verifies every artifact image is pinned by
+// a well-formed lowercase sha256 digest rather than a tag.
+func TestManifestArtifactDigestFormat(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifest(t)
 	for _, artifact := range manifest.Spec.Artifacts {
-		if !placeholderDigestPattern.MatchString(artifact.Image) {
-			continue
-		}
-		if manifest.Metadata.Version != "0.1.0" {
-			t.Fatalf("artifact image %q uses the unpinned all-zero digest past 0.1.0: run scripts/pin-digest.sh", artifact.Image)
+		if !digestPattern.MatchString(artifact.Image) {
+			t.Fatalf("artifact image %q is not pinned by @sha256:<64 lowercase hex>", artifact.Image)
 		}
 	}
 }
 
-// TestManifestDeclaresCompatibleCore verifies spec.compatibleCore is set.
+// TestManifestDeclaresCompatibleCore verifies spec.compatibleCore pins the
+// supported core version range.
 func TestManifestDeclaresCompatibleCore(t *testing.T) {
 	t.Parallel()
 
 	manifest := loadManifest(t)
-	if manifest.Spec.CompatibleCore == "" {
-		t.Fatal("spec.compatibleCore is empty")
+	if manifest.Spec.CompatibleCore != wantCompatibleCore {
+		t.Fatalf("spec.compatibleCore = %q, want %q", manifest.Spec.CompatibleCore, wantCompatibleCore)
+	}
+}
+
+// TestManifestDeclaresReducerConsumerContracts verifies the manifest names the
+// core reducer phases that consume the emitted Cloudflare facts.
+func TestManifestDeclaresReducerConsumerContracts(t *testing.T) {
+	t.Parallel()
+
+	manifest := loadManifest(t)
+	got := manifest.Spec.ConsumerContracts.Reducer.Phases
+	if !slices.Equal(got, wantReducerPhases) {
+		t.Fatalf("spec.consumerContracts.reducer.phases = %v, want %v", got, wantReducerPhases)
 	}
 }
 

@@ -1,6 +1,6 @@
 # Deploying eshu-collector-cloudflare
 
-This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `collector-cloudflare` as an Eshu extension collector.
+This guide covers Cloudflare API token scoping, redaction controls, SDK request configuration, and Helm wiring to run `dev.eshu.collector.cloudflare` as an Eshu extension collector.
 
 ## Environment variables
 
@@ -71,29 +71,29 @@ The collector binary bootstraps telemetry per invocation via `github.com/eshu-hq
 
 ## Helm configuration (`componentExtensionCollector`)
 
-Wire `collector-cloudflare` into Eshu's Helm chart alongside the Cloudflare secrets in a Kubernetes `Secret`:
+Wire `dev.eshu.collector.cloudflare` into Eshu's Helm chart alongside the Cloudflare secrets in a Kubernetes `Secret`:
 
 ```yaml
 componentExtensionCollector:
   enabled: true
   trustMode: allowlist
   allowIds:
-    - collector-cloudflare
+    - dev.eshu.collector.cloudflare
   allowPublishers:
     - eshu-hq
   extensionEgressPolicyJSON: |
     {
       "rules": [
         {
-          "componentId": "collector-cloudflare",
+          "componentId": "dev.eshu.collector.cloudflare",
           "allowedHosts": ["api.cloudflare.com"]
         }
       ]
     }
   activations:
     - instanceId: cloudflare-prod
-      componentId: collector-cloudflare
-      componentVersion: "0.1.0"
+      componentId: dev.eshu.collector.cloudflare
+      componentVersion: "0.1.1"
       mode: seed-and-host
       seed:
         image: ghcr.io/eshu-hq/eshu-collector-cloudflare@sha256:<published-amd64-digest>

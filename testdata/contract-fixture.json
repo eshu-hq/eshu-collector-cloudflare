@@ -2,7 +2,7 @@
   "claim": {
     "attempt": 1,
     "collector_kind": "cloudflare",
-    "component_id": "collector-cloudflare",
+    "component_id": "dev.eshu.collector.cloudflare",
     "config_handle": "config:cf-primary",
     "deadline": "2026-12-07T13:00:00Z",
     "fencing_token": "1",
