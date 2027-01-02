@@ -59,7 +59,7 @@ func TestStdioV1Alpha1PassthroughAndUnchanged(t *testing.T) {
 	if decoded.Page != nil {
 		t.Fatalf("v1alpha1 page = %+v, want nil", decoded.Page)
 	}
-	if decoded.ProtocolVersion != sdk.ProtocolVersionV1Alpha1 || len(decoded.Facts) != 12 {
+	if decoded.ProtocolVersion != sdk.ProtocolVersionV1Alpha1 || len(decoded.Facts) != 21 {
 		t.Fatalf("v1alpha1 = (%s, facts=%d)", decoded.ProtocolVersion, len(decoded.Facts))
 	}
 	digest, _ := stderrHealth(t, stderr)["last_digest"].(string)

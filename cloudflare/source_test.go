@@ -90,8 +90,8 @@ func TestSourceCollectFixtureAndUnchangedAndBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Collect() error = %v", err)
 	}
-	if res.State != sdk.ResultComplete || digest == "" || len(res.Facts) != 12 {
-		t.Fatalf("result = (state=%s, digest=%q, facts=%d), want complete/non-empty/12", res.State, digest, len(res.Facts))
+	if res.State != sdk.ResultComplete || digest == "" || len(res.Facts) != 21 {
+		t.Fatalf("result = (state=%s, digest=%q, facts=%d), want complete/non-empty/21", res.State, digest, len(res.Facts))
 	}
 	for _, fact := range res.Facts {
 		if err := sdk.ValidateShareSafeKeys(fact.Payload); err != nil {

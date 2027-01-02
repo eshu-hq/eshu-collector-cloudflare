@@ -147,8 +147,8 @@ func TestLiveV1Alpha3PageCacheAvoidsRecollectionAndCleansUp(t *testing.T) {
 	if got := zonesCalls.Load(); got != 1 {
 		t.Fatalf("zonesCalls = %d across %d pages, want 1", got, pageCount)
 	}
-	if len(reassembled) != 13 {
-		t.Fatalf("reassembled = %d facts, want 13", len(reassembled))
+	if len(reassembled) != 26 {
+		t.Fatalf("reassembled = %d facts, want 26", len(reassembled))
 	}
 	if h := stderrHealth(t, finalStderr); h["last_digest"] == nil || h["last_digest"] == "" {
 		t.Fatalf("final cached page omitted last_digest in health: %v", h)

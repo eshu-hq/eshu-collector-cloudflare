@@ -33,7 +33,7 @@ Create a scoped Cloudflare API token using only Read permissions for one account
 
 ### Partial degradation on HTTP 403 or 404
 
-If your token omits optional permissions (for example Zero Trust Tunnel, Access, or Logpush) or a zone plan does not enable an endpoint, the collector does not abort the account claim on HTTP `403` or `404`. Instead, it marks the claim result `partial`, emits a `cloudflare_collection_warning` fact with the sanitized endpoint path and status code, and finishes emitting facts for every accessible endpoint.
+If your token omits optional permissions (for example Zero Trust Tunnel, Access, or Logpush) or a zone plan does not enable an endpoint, the collector does not abort the account claim on HTTP `403` or `404`. Instead, it marks the claim result `partial`, emits `cloudflare_collection_warning` and canonical `cloud.warning` facts with the sanitized endpoint path and status code, and finishes emitting facts for every accessible endpoint.
 
 Top-level authentication (`401`), rate limits (`429`), and server errors (`5xx`) still map to typed provider failures so Eshu retries transient errors and dead-letters invalid credentials.
 
@@ -121,6 +121,9 @@ componentExtensionCollector:
           - cloudflare_access_app
           - cloudflare_logpush_job
           - cloudflare_collection_warning
+          - cloud.resource
+          - cloud.dns_record
+          - cloud.warning
       extraEnv:
         - name: CLOUDFLARE_API_TOKEN
           valueFrom:

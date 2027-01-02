@@ -166,24 +166,26 @@ func (g *Generation) AddAccountSnapshot(snap AccountSnapshot) error {
 }
 
 // Build encodes every accumulated observation via factschema.EncodeCloudflare*
-// and returns envelopes in deterministic sorted order.
+// and additively dual-emits canonical cloud.* facts (cloud.resource,
+// cloud.dns_record, cloud.warning) via factschema.EncodeCloud*, returning
+// envelopes in deterministic sorted order.
 func (g *Generation) Build() ([]Envelope, error) {
-	total := len(g.zones) + len(g.dnsRecords) + len(g.wafRulesets) + len(g.edgeRules) +
-		len(g.tunnels) + len(g.accessApps) + len(g.logpushJobs) + len(g.warnings)
+	total := 2*len(g.zones) + 2*len(g.dnsRecords) + 2*len(g.wafRulesets) + len(g.edgeRules) +
+		2*len(g.tunnels) + 2*len(g.accessApps) + 2*len(g.logpushJobs) + 2*len(g.warnings)
 	envelopes := make([]Envelope, 0, total)
 
-	if err := appendSortedEnvelopes(&envelopes, g.zones, func(k string, v ZoneObservation) (Envelope, error) {
-		return g.encodeZone(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.zones, g.encodeZone, func(_ string, v ZoneObservation) (Envelope, error) {
+		return g.encodeCloudZone(v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.dnsRecords, func(k string, v DNSRecordObservation) (Envelope, error) {
-		return g.encodeDNSRecord(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.dnsRecords, g.encodeDNSRecord, func(_ string, v DNSRecordObservation) (Envelope, error) {
+		return g.encodeCloudDNSRecord(v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.wafRulesets, func(k string, v WAFRulesetObservation) (Envelope, error) {
-		return g.encodeWAFRuleset(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.wafRulesets, g.encodeWAFRuleset, func(_ string, v WAFRulesetObservation) (Envelope, error) {
+		return g.encodeCloudWAFRuleset(v)
 	}); err != nil {
 		return nil, err
 	}
@@ -192,23 +194,23 @@ func (g *Generation) Build() ([]Envelope, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.tunnels, func(k string, v TunnelObservation) (Envelope, error) {
-		return g.encodeTunnel(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.tunnels, g.encodeTunnel, func(_ string, v TunnelObservation) (Envelope, error) {
+		return g.encodeCloudTunnel(v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.accessApps, func(k string, v AccessAppObservation) (Envelope, error) {
-		return g.encodeAccessApp(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.accessApps, g.encodeAccessApp, func(_ string, v AccessAppObservation) (Envelope, error) {
+		return g.encodeCloudAccessApp(v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.logpushJobs, func(k string, v LogpushJobObservation) (Envelope, error) {
-		return g.encodeLogpushJob(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.logpushJobs, g.encodeLogpushJob, func(_ string, v LogpushJobObservation) (Envelope, error) {
+		return g.encodeCloudLogpushJob(v)
 	}); err != nil {
 		return nil, err
 	}
-	if err := appendSortedEnvelopes(&envelopes, g.warnings, func(k string, v WarningObservation) (Envelope, error) {
-		return g.encodeWarning(k, v)
+	if err := appendSortedDualEnvelopes(&envelopes, g.warnings, g.encodeWarning, func(_ string, v WarningObservation) (Envelope, error) {
+		return g.encodeCloudWarning(v)
 	}); err != nil {
 		return nil, err
 	}
@@ -220,6 +222,31 @@ func (g *Generation) Build() ([]Envelope, error) {
 		return envelopes[i].StableFactKey < envelopes[j].StableFactKey
 	})
 	return envelopes, nil
+}
+
+func appendSortedDualEnvelopes[T any](
+	out *[]Envelope,
+	items map[string]T,
+	buildLegacy func(string, T) (Envelope, error),
+	buildCanonical func(string, T) (Envelope, error),
+) error {
+	keys := make([]string, 0, len(items))
+	for k := range items {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		legacyEnv, err := buildLegacy(k, items[k])
+		if err != nil {
+			return err
+		}
+		canonicalEnv, err := buildCanonical(k, items[k])
+		if err != nil {
+			return err
+		}
+		*out = append(*out, legacyEnv, canonicalEnv)
+	}
+	return nil
 }
 
 func appendSortedEnvelopes[T any](out *[]Envelope, items map[string]T, build func(string, T) (Envelope, error)) error {

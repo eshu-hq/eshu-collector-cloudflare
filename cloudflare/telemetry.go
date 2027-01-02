@@ -193,7 +193,10 @@ func normalizeFactKind(kind string) string {
 		factschema.FactKindCloudflareZeroTrustTunnel,
 		factschema.FactKindCloudflareAccessApp,
 		factschema.FactKindCloudflareLogpushJob,
-		factschema.FactKindCloudflareCollectionWarning:
+		factschema.FactKindCloudflareCollectionWarning,
+		factschema.FactKindCloudResource,
+		factschema.FactKindCloudDNSRecord,
+		factschema.FactKindCloudWarning:
 		return kind
 	default:
 		return metricLabelOther

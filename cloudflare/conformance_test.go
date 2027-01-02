@@ -17,19 +17,25 @@ import (
 	"github.com/eshu-hq/eshu-collector-cloudflare/grant"
 	sdk "github.com/eshu-hq/eshu-sdk/collector"
 	"github.com/eshu-hq/eshu-sdk/collector/conformance"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 	"github.com/eshu-hq/eshu-sdk/factschema/fixturepack"
 	"gopkg.in/yaml.v3"
 )
 
 var conformanceObservedAt = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 
-// reducerPhaseForKind maps each Cloudflare fact kind to its core reducer_domain
-// from eshu-hq/eshu specs/fact-kind-registry.v1.yaml (families.cloudflare).
+// reducerPhaseForKind maps each Cloudflare and canonical cloud.* fact kind to
+// its core reducer_domain from eshu-hq/eshu specs/fact-kind-registry.v1.yaml
+// (families.cloudflare and families.cloud).
 func reducerPhaseForKind(kind string) string {
-	if kind == "cloudflare_dns_record" {
+	switch kind {
+	case factschema.FactKindCloudflareDNSRecord, factschema.FactKindCloudDNSRecord:
 		return "dns_record_materialization"
+	case factschema.FactKindCloudResource, factschema.FactKindCloudWarning:
+		return "multi_cloud_runtime_drift"
+	default:
+		return "cloudflare_resource_materialization"
 	}
-	return "cloudflare_resource_materialization"
 }
 
 func conformanceInputs(t *testing.T) (conformance.Manifest, *conformance.CoreFactContext, []string, map[string]json.RawMessage) {
@@ -329,13 +335,14 @@ func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
 		t.Fatalf("conformance findings = %#v, want passed", report.Findings)
 	}
 
-	seenKinds := make(map[string]bool, 8)
+	seenKinds := make(map[string]bool, len(grant.CoveredKinds()))
 	for _, res := range fixtures {
 		if err := conformance.ValidatePayloadSchemas(schemas, res); err != nil {
 			t.Fatalf("ValidatePayloadSchemas() error = %v", err)
 		}
 		for _, f := range res.Facts {
 			seenKinds[f.Kind] = true
+			verifyCanonicalFactDecode(t, f)
 		}
 	}
 	for _, kind := range grant.CoveredKinds() {
@@ -351,13 +358,49 @@ func TestEmittedFactsPassConformanceAndSchemas(t *testing.T) {
 	for k, v := range broken.Facts[0].Payload {
 		brokenPayload[k] = v
 	}
+	delete(brokenPayload, "provider")
 	delete(brokenPayload, "account_id")
 	broken.Facts[0].Payload = brokenPayload
 	if err := conformance.ValidatePayloadSchemas(schemas, broken); err == nil {
-		t.Fatal("ValidatePayloadSchemas(missing account_id) = nil, want failure")
+		t.Fatal("ValidatePayloadSchemas(missing required field) = nil, want failure")
 	}
 
 	if _, err := os.Stat("../testdata/complete.json"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func verifyCanonicalFactDecode(t *testing.T, f sdk.Fact) {
+	t.Helper()
+	env := factschema.Envelope{
+		FactKind:      f.Kind,
+		SchemaVersion: f.SchemaVersion,
+		Payload:       f.Payload,
+	}
+	switch f.Kind {
+	case factschema.FactKindCloudResource:
+		got, err := factschema.DecodeCloudResource(env)
+		if err != nil {
+			t.Fatalf("DecodeCloudResource(%s) error = %v", f.StableKey, err)
+		}
+		if got.Provider != SourceSystem {
+			t.Fatalf("DecodeCloudResource(%s) provider = %q, want %q", f.StableKey, got.Provider, SourceSystem)
+		}
+	case factschema.FactKindCloudDNSRecord:
+		got, err := factschema.DecodeCloudDNSRecord(env)
+		if err != nil {
+			t.Fatalf("DecodeCloudDNSRecord(%s) error = %v", f.StableKey, err)
+		}
+		if got.Provider != SourceSystem {
+			t.Fatalf("DecodeCloudDNSRecord(%s) provider = %q, want %q", f.StableKey, got.Provider, SourceSystem)
+		}
+	case factschema.FactKindCloudWarning:
+		got, err := factschema.DecodeCloudWarning(env)
+		if err != nil {
+			t.Fatalf("DecodeCloudWarning(%s) error = %v", f.StableKey, err)
+		}
+		if got.Provider != SourceSystem {
+			t.Fatalf("DecodeCloudWarning(%s) provider = %q, want %q", f.StableKey, got.Provider, SourceSystem)
+		}
 	}
 }

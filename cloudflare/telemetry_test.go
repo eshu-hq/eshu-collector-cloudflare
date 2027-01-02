@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/eshu-hq/eshu-collector-cloudflare/redact"
+	"github.com/eshu-hq/eshu-sdk/factschema"
 	"go.opentelemetry.io/otel/codes"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -35,6 +36,9 @@ func TestOTELMetricsRecordsBoundedSignals(t *testing.T) {
 	ctx := context.Background()
 	recorder.RecordClaim(ctx, "complete", "", 150*time.Millisecond)
 	recorder.RecordFactsEmitted(ctx, "cloudflare_zone", 2)
+	recorder.RecordFactsEmitted(ctx, factschema.FactKindCloudResource, 2)
+	recorder.RecordFactsEmitted(ctx, factschema.FactKindCloudDNSRecord, 1)
+	recorder.RecordFactsEmitted(ctx, factschema.FactKindCloudWarning, 1)
 	recorder.RecordWarning(ctx, "permission_denied", "permission_hidden")
 	recorder.RecordRedaction(ctx, 3)
 
@@ -44,10 +48,19 @@ func TestOTELMetricsRecordsBoundedSignals(t *testing.T) {
 	}
 	wantBounds := []float64{0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 300}
 	seen := make(map[string]bool)
+	seenFactKindLabels := make(map[string]bool)
 	var gotBounds []float64
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {
 			seen[m.Name] = true
+			if m.Name == "eshu_dp_cloudflare_facts_emitted_total" {
+				sum := m.Data.(metricdata.Sum[int64])
+				for _, dp := range sum.DataPoints {
+					if v, ok := dp.Attributes.Value("fact_kind"); ok {
+						seenFactKindLabels[v.AsString()] = true
+					}
+				}
+			}
 			if m.Name == "eshu_dp_cloudflare_claim_duration_seconds" {
 				hist, ok := m.Data.(metricdata.Histogram[float64])
 				if !ok || len(hist.DataPoints) == 0 {
@@ -55,6 +68,16 @@ func TestOTELMetricsRecordsBoundedSignals(t *testing.T) {
 				}
 				gotBounds = hist.DataPoints[0].Bounds
 			}
+		}
+	}
+	for _, wantKind := range []string{
+		factschema.FactKindCloudflareZone,
+		factschema.FactKindCloudResource,
+		factschema.FactKindCloudDNSRecord,
+		factschema.FactKindCloudWarning,
+	} {
+		if !seenFactKindLabels[wantKind] {
+			t.Errorf("facts_emitted_total missing allowlisted fact_kind label %q (got: %v)", wantKind, seenFactKindLabels)
 		}
 	}
 	for _, want := range []string{

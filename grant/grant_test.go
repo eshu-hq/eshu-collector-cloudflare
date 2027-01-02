@@ -54,8 +54,8 @@ func TestCheckFailsClosed(t *testing.T) {
 		{"wrong producer denies", func(g *Grant) { g.ProducerID = "collector-other" }},
 		{"wrong version denies", func(g *Grant) { g.Version = "9.9.9" }},
 		{"wrong scope denies", func(g *Grant) { g.Scope = "aws" }},
-		{"missing kind denies", func(g *Grant) { g.Kinds = g.Kinds[:7] }},
-		{"duplicate kind denies", func(g *Grant) { g.Kinds[7] = g.Kinds[0] }},
+		{"missing kind denies", func(g *Grant) { g.Kinds = g.Kinds[:len(g.Kinds)-1] }},
+		{"duplicate kind denies", func(g *Grant) { g.Kinds[len(g.Kinds)-1] = g.Kinds[0] }},
 		{"extra kind denies", func(g *Grant) {
 			g.Kinds = append(g.Kinds, KindGrant{Kind: "cloudflare_extra", SchemaVersions: []string{"1.0.0"}})
 		}},
@@ -97,7 +97,7 @@ func TestCoveredKindsCopyCannotWeakenCheck(t *testing.T) {
 	if err := Check(validTestGrant(), time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("Check() after mutating copy = %v, want nil", err)
 	}
-	if got := CoveredKinds(); got[0] != "cloudflare_zone" || len(got) != 8 {
-		t.Fatalf("CoveredKinds() = %q, want 8-kind set", got)
+	if got := CoveredKinds(); got[0] != "cloudflare_zone" || len(got) != 11 {
+		t.Fatalf("CoveredKinds() = %q, want 11-kind set", got)
 	}
 }

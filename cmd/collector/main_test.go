@@ -52,8 +52,8 @@ func TestFileModeAndUnchangedAndBudgetFailures(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		t.Fatalf("decode stdout: %v", err)
 	}
-	if res.State != sdk.ResultComplete || len(res.Facts) != 12 {
-		t.Fatalf("state=%s facts=%d, want complete/12", res.State, len(res.Facts))
+	if res.State != sdk.ResultComplete || len(res.Facts) != 21 {
+		t.Fatalf("state=%s facts=%d, want complete/21", res.State, len(res.Facts))
 	}
 	h := stderrHealth(t, stderr.String())
 	digest, ok := h["last_digest"].(string)
@@ -267,7 +267,7 @@ func TestRunEmitsOTELMetricsAndClaimLog(t *testing.T) {
 			t.Errorf("production run missing OTel metric %q in Result.Telemetry (seen: %v)", want, seen)
 		}
 	}
-	if claimsTotal != 1 || factsTotal != 12 || durationCount != 1 {
+	if claimsTotal != 1 || factsTotal != 21 || durationCount != 1 {
 		t.Fatalf("unexpected metric totals: claims=%.0f facts=%.0f durationCount=%d", claimsTotal, factsTotal, durationCount)
 	}
 	if !strings.Contains(errBuf.String(), `"message":"cloudflare claim collected"`) {

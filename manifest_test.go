@@ -27,6 +27,7 @@ const wantCompatibleCore = ">=0.1.1 <0.2.0"
 var wantReducerPhases = []string{
 	"cloudflare_resource_materialization",
 	"dns_record_materialization",
+	"multi_cloud_runtime_drift",
 }
 
 type manifestFact struct {
@@ -91,11 +92,15 @@ var cloudflareEmittedFacts = []manifestFact{
 	{Kind: "cloudflare_access_app", PayloadSchemaRef: "cloudflare_access_app", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
 	{Kind: "cloudflare_logpush_job", PayloadSchemaRef: "cloudflare_logpush_job", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
 	{Kind: "cloudflare_collection_warning", PayloadSchemaRef: "cloudflare_collection_warning", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
+	{Kind: "cloud.resource", PayloadSchemaRef: "cloud.resource", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
+	{Kind: "cloud.dns_record", PayloadSchemaRef: "cloud.dns_record", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
+	{Kind: "cloud.warning", PayloadSchemaRef: "cloud.warning", SchemaVersions: []string{"1.0.0"}, SourceConfidence: []string{"reported"}},
 }
 
 // TestManifestReleaseProvenance proves the component manifest declares the
 // Cloudflare collector identity, v1alpha3 process runtime, digest-pinned
-// artifact reference, metrics prefix, and all 8 cloudflare_* fact kinds.
+// artifact reference, metrics prefix, all 8 cloudflare_* fact kinds, and
+// the 3 additive canonical cloud.* fact kinds.
 func TestManifestReleaseProvenance(t *testing.T) {
 	t.Parallel()
 

@@ -7,7 +7,9 @@
 // dev.eshu.collector.cloudflare.
 //
 // All payloads are encoded through github.com/eshu-hq/eshu-sdk/factschema
-// (EncodeCloudflare*). Raw API tokens, raw WAF/edge rule expressions, raw
-// modified HTTP header values, sensitive DNS TXT values, and Logpush credentials
-// or log payloads are never persisted in emitted facts, spans, or operator logs.
+// (EncodeCloudflare* for the 8 legacy cloudflare_* kinds and EncodeCloud* for
+// the 3 additive canonical cloud.* kinds). Raw API tokens, raw WAF/edge rule
+// expressions, raw modified HTTP header values, sensitive DNS TXT values, and
+// Logpush credentials or log payloads are never persisted in emitted facts,
+// spans, or operator logs.
 package cloudflare

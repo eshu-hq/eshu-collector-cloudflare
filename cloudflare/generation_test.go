@@ -70,16 +70,16 @@ func TestGenerationBuildsDeterministicSortedEnvelopes(t *testing.T) {
 	if digA == "" || digA != digB {
 		t.Fatalf("digests = %q, %q, want equal non-empty", digA, digB)
 	}
-	if len(envsA) != len(envsB) || len(envsA) != 5 {
-		t.Fatalf("envelope lengths = %d, %d, want 5", len(envsA), len(envsB))
+	if len(envsA) != len(envsB) || len(envsA) != 10 {
+		t.Fatalf("envelope lengths = %d, %d, want 10", len(envsA), len(envsB))
 	}
 	for i := range envsA {
 		if envsA[i].StableFactKey != envsB[i].StableFactKey {
 			t.Fatalf("order mismatch at %d: %q vs %q", i, envsA[i].StableFactKey, envsB[i].StableFactKey)
 		}
 	}
-	if envsA[0].FactKind != factschema.FactKindCloudflareCollectionWarning && envsA[0].FactKind > envsA[len(envsA)-1].FactKind {
-		t.Fatalf("envelopes not sorted by FactKind")
+	if envsA[0].FactKind != factschema.FactKindCloudDNSRecord || envsA[0].FactKind > envsA[len(envsA)-1].FactKind {
+		t.Fatalf("envelopes not sorted by FactKind: first=%q last=%q", envsA[0].FactKind, envsA[len(envsA)-1].FactKind)
 	}
 	if DigestEvidence(nil) != "" {
 		t.Fatal("DigestEvidence(nil) != empty")

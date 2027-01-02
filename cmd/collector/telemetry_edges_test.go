@@ -64,8 +64,8 @@ func TestStdoutByteCapDropsTelemetryAndPreservesFacts(t *testing.T) {
 			if baseRes.Telemetry == nil {
 				t.Fatal("baseline Result.Telemetry = nil, want populated")
 			}
-			if len(baseRes.Facts) != 12 {
-				t.Fatalf("baseline facts = %d, want 12", len(baseRes.Facts))
+			if len(baseRes.Facts) != 21 {
+				t.Fatalf("baseline facts = %d, want 21", len(baseRes.Facts))
 			}
 			if tc.wantPage && baseRes.Page == nil {
 				t.Fatal("baseline v1alpha3 Page = nil")
