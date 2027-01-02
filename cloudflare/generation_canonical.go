@@ -20,6 +20,10 @@ func normalizedCloudflareResourceID(accountID, resourceType, resourceID string) 
 	return "cloudflare:" + sanitizeKeyPart(accountID) + ":" + cloudRegionGlobal + ":" + sanitizeKeyPart(resourceType) + ":" + sanitizeKeyPart(resourceID)
 }
 
+func normalizedScopedCloudflareResourceID(accountID, resourceType, scope, resourceID string) string {
+	return "cloudflare:" + sanitizeKeyPart(accountID) + ":" + cloudRegionGlobal + ":" + sanitizeKeyPart(resourceType) + ":" + sanitizeKeyPart(scope) + ":" + sanitizeKeyPart(resourceID)
+}
+
 func cloudResourceStableKey(accountID, resourceType, scope, resourceID string) string {
 	base := "cloud:resource:cloudflare:" + sanitizeKeyPart(accountID) + ":" + sanitizeKeyPart(resourceType)
 	if strings.TrimSpace(scope) != "" {
@@ -186,7 +190,7 @@ func (g *Generation) encodeCloudWAFRuleset(rs WAFRulesetObservation) (Envelope, 
 		ResourceID:           rs.RulesetID,
 		ResourceType:         factschema.FactKindCloudflareWAFRuleset,
 		Region:               ptrStr(cloudRegionGlobal),
-		NormalizedResourceID: ptrStr(normalizedCloudflareResourceID(rs.AccountID, factschema.FactKindCloudflareWAFRuleset, rs.RulesetID)),
+		NormalizedResourceID: ptrStr(normalizedScopedCloudflareResourceID(rs.AccountID, factschema.FactKindCloudflareWAFRuleset, scopeKeyPart(rs.ZoneID), rs.RulesetID)),
 		Name:                 strPtrIfNonEmpty(firstNonBlank(rs.Name, rs.RulesetID)),
 		State:                strPtrIfNonEmpty(state),
 		ServiceKind:          ptrStr("waf"),
@@ -366,7 +370,7 @@ func (g *Generation) encodeCloudLogpushJob(lp LogpushJobObservation) (Envelope, 
 		ResourceID:           lp.JobID,
 		ResourceType:         factschema.FactKindCloudflareLogpushJob,
 		Region:               ptrStr(cloudRegionGlobal),
-		NormalizedResourceID: ptrStr(normalizedCloudflareResourceID(lp.AccountID, factschema.FactKindCloudflareLogpushJob, lp.JobID)),
+		NormalizedResourceID: ptrStr(normalizedScopedCloudflareResourceID(lp.AccountID, factschema.FactKindCloudflareLogpushJob, scopeKeyPart(lp.ZoneID), lp.JobID)),
 		Name:                 strPtrIfNonEmpty(firstNonBlank(derefString(lp.Name), lp.Dataset, lp.JobID)),
 		State:                ptrStr(state),
 		ServiceKind:          ptrStr("logpush"),
