@@ -305,6 +305,13 @@ func normalizeClaimDefaults(claim sdk.Claim) sdk.Claim {
 
 const maxConfigWalkDepth = 32
 
+// clientMaxRecordsForLimits bounds the per-endpoint object fetch cap to match
+// the claim's fact budget under additive dual-emission (up to 2 facts per
+// collected object, plus 1 so ClaimedSource still detects fact-budget overflow
+// instead of silently truncating). This conservative MaxRecordsPerClaim/2 + 1
+// bound applies uniformly across all paginated endpoints (including
+// single-emitted cloudflare_edge_rule and phase-filtered list_zone_rulesets)
+// so no single paginated endpoint can exceed the claim fact budget.
 func clientMaxRecordsForLimits(limits collector.ResourceUse) int {
 	if limits.MaxRecordsPerClaim <= 0 {
 		return 0
@@ -312,7 +319,7 @@ func clientMaxRecordsForLimits(limits collector.ResourceUse) int {
 	if limits.MaxRecordsPerClaim == math.MaxInt {
 		return math.MaxInt
 	}
-	return limits.MaxRecordsPerClaim + 1
+	return limits.MaxRecordsPerClaim/2 + 1
 }
 
 func rejectEmbeddedConfigSecrets(config map[string]any) error {

@@ -284,13 +284,14 @@ func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
 	}
 
 	// Raised maxRecordsPerClaim (above DefaultMaxRecords=5000) collects all 5002 DNS records + 1 zone without truncation.
+	wantFacts := 2 * (totalDNSRecords + 1)
 	raisedReq, _ := json.Marshal(sdkRequest{
 		ProtocolVersion: sdk.ProtocolVersionV1Alpha1,
 		Claim:           demoClaim(),
 		Config: map[string]any{
 			"account_id": "acct-limit",
 			"base_url":   srv.URL,
-			"limits":     map[string]any{"maxRecordsPerClaim": 5010},
+			"limits":     map[string]any{"maxRecordsPerClaim": wantFacts + 10},
 		},
 	})
 	var stdout, stderr bytes.Buffer
@@ -301,8 +302,8 @@ func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &raisedRes); err != nil {
 		t.Fatalf("decode raised result: %v", err)
 	}
-	if raisedRes.State != sdk.ResultComplete || len(raisedRes.Facts) != totalDNSRecords+1 {
-		t.Fatalf("raised limit state=%s facts=%d, want complete/%d", raisedRes.State, len(raisedRes.Facts), totalDNSRecords+1)
+	if raisedRes.State != sdk.ResultComplete || len(raisedRes.Facts) != wantFacts {
+		t.Fatalf("raised limit state=%s facts=%d, want complete/%d", raisedRes.State, len(raisedRes.Facts), wantFacts)
 	}
 
 	// Small maxRecordsPerClaim still triggers fact-budget-exceeded via ClaimedSource.
@@ -330,6 +331,12 @@ func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
 
 	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 0}); got != 0 {
 		t.Fatalf("clientMaxRecordsForLimits(0) = %d, want 0", got)
+	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 100}); got != 51 {
+		t.Fatalf("clientMaxRecordsForLimits(100) = %d, want 51", got)
+	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 5000}); got != 2501 {
+		t.Fatalf("clientMaxRecordsForLimits(5000) = %d, want 2501", got)
 	}
 	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: math.MaxInt}); got != math.MaxInt {
 		t.Fatalf("clientMaxRecordsForLimits(MaxInt) = %d, want MaxInt", got)

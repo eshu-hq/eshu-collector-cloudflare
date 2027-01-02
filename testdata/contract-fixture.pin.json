@@ -1,9 +1,12 @@
 {
   "schema_version": "eshu.collector.producer_fixture_pin.v1",
   "fixture_path": "testdata/contract-fixture.json",
-  "sha256": "e90a0221fa63db4b778ad56445845761a00d242984ab30f7e6eb65657cc14734",
-  "fact_count": 13,
+  "sha256": "9c60ba8679e1f3f26e3264d0aeebf19f914fb48dc89feaa1630e1cf9d3c7f80f",
+  "fact_count": 23,
   "fact_kinds": [
+    "cloud.dns_record",
+    "cloud.resource",
+    "cloud.warning",
     "cloudflare_access_app",
     "cloudflare_collection_warning",
     "cloudflare_dns_record",

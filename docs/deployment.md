@@ -33,7 +33,7 @@ Create a scoped Cloudflare API token using only Read permissions for one account
 
 ### Partial degradation on HTTP 403 or 404
 
-If your token omits optional permissions (for example Zero Trust Tunnel, Access, or Logpush) or a zone plan does not enable an endpoint, the collector does not abort the account claim on HTTP `403` or `404`. Instead, it marks the claim result `partial`, emits a `cloudflare_collection_warning` fact with the sanitized endpoint path and status code, and finishes emitting facts for every accessible endpoint.
+If your token omits optional permissions (for example Zero Trust Tunnel, Access, or Logpush) or a zone plan does not enable an endpoint, the collector does not abort the account claim on HTTP `403` or `404`. Instead, it marks the claim result `partial`, emits `cloudflare_collection_warning` and canonical `cloud.warning` facts with the sanitized endpoint path and status code, and finishes emitting facts for every accessible endpoint.
 
 Top-level authentication (`401`), rate limits (`429`), and server errors (`5xx`) still map to typed provider failures so Eshu retries transient errors and dead-letters invalid credentials.
 
@@ -58,7 +58,7 @@ See [config.example.json](../config.example.json) for a complete live request pa
 - `config.api_token_env` (string, optional): Environment variable name for the API token; if set, must be `"CLOUDFLARE_API_TOKEN"`.
 - `config.source.redactionKeyEnv` (string, optional): Environment variable name for the HMAC-SHA256 redaction key; if set, must be `"ESHU_CLOUDFLARE_REDACTION_KEY"`.
 - `config.freshness.previousDigest` (string, optional): Prior content digest for unchanged detection.
-- `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim` (default `5000`), `maxPayloadBytes` (default `32768`), `claimTimeoutSeconds` (default `300`), and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom). The Eshu extension host caps one v1alpha3 claim at `DefaultMaxResultPages = 64` pages; `PaginateResult` fails closed with terminal `page-budget-exceeded` before emitting page 0 if the split exceeds 64 pages.
+- `config.limits` (object, optional): Positive integer overrides for `maxRecordsPerClaim` (default `5000`, covering ~2,500 collected Cloudflare objects during additive dual-emission of `cloudflare_*` + `cloud.*` facts — raise `maxRecordsPerClaim` to `2x` object count on larger accounts), `maxPayloadBytes` (default `32768`), `claimTimeoutSeconds` (default `300`), and `maxPageBytes` (capped at `4128768` bytes, i.e., `4 MiB - 64 KiB` envelope headroom). The Eshu extension host caps one v1alpha3 claim at `DefaultMaxResultPages = 64` pages; `PaginateResult` fails closed with terminal `page-budget-exceeded` before emitting page 0 if the split exceeds 64 pages. Note: upgrading from an 8-kind release to the 11-kind dual-emission contract requires reissuing the collector grant with all 11 emitted kinds.
 
 ## Operator telemetry
 
@@ -121,6 +121,9 @@ componentExtensionCollector:
           - cloudflare_access_app
           - cloudflare_logpush_job
           - cloudflare_collection_warning
+          - cloud.resource
+          - cloud.dns_record
+          - cloud.warning
       extraEnv:
         - name: CLOUDFLARE_API_TOKEN
           valueFrom:

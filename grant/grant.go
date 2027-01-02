@@ -32,9 +32,13 @@ var coveredKinds = []string{
 	"cloudflare_access_app",
 	"cloudflare_logpush_job",
 	"cloudflare_collection_warning",
+	"cloud.resource",
+	"cloud.dns_record",
+	"cloud.warning",
 }
 
-// CoveredKinds returns a copy of the exact allowed 8-kind Cloudflare set.
+// CoveredKinds returns a copy of the exact allowed 11-kind Cloudflare +
+// canonical cloud.* set.
 func CoveredKinds() []string {
 	out := make([]string, len(coveredKinds))
 	copy(out, coveredKinds)
@@ -71,7 +75,7 @@ func (g Grant) IsZero() bool {
 		g.ExpiresAt.IsZero()
 }
 
-// Check validates producer identity, version, scope, exact 8-kind coverage,
+// Check validates producer identity, version, scope, exact 11-kind coverage,
 // non-zero/non-future issuance, non-expired expiry, and positive bounded lifetime.
 func Check(g Grant, now time.Time) error {
 	if now.IsZero() {

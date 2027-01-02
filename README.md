@@ -2,7 +2,7 @@
 
 `eshu-collector-cloudflare` collects read-only configuration from Cloudflare accounts and zones for Eshu. It reads zones, DNS records, WAF rulesets, edge rules, Zero Trust tunnels, Access applications, and Logpush job metadata from either the Cloudflare REST API v4 or an offline JSON fixture, strips sensitive expressions and credentials before serialization, and emits typed facts into Eshu's graph pipeline.
 
-The collector runs out of process as an Eshu collector extension (`componentType: collector`) speaking `collector-sdk/v1alpha3` paged stdio (with `collector-sdk/v1alpha1` single-shot compatibility) and emitting the 8 `cloudflare_*` fact kinds defined in `eshu-sdk/factschema/cloudflare/v1`. See [config.example.json](config.example.json) for a live SDK request configuration, [docs/deployment.md](docs/deployment.md) for Cloudflare API token permissions and Helm wiring, [docs/reference/telemetry.md](docs/reference/telemetry.md) for OpenTelemetry metrics, spans, W3C trace propagation, and canonical `stderr` JSON logs, the [Eshu collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md), and the [Eshu SDK wiring guide](https://github.com/eshu-hq/eshu-sdk/blob/main/docs/guides/wire-up-a-collector.md).
+The collector runs out of process as an Eshu collector extension (`componentType: collector`) speaking `collector-sdk/v1alpha3` paged stdio (with `collector-sdk/v1alpha1` single-shot compatibility), emitting the 8 `cloudflare_*` fact kinds defined in `eshu-sdk/factschema/cloudflare/v1` alongside additive canonical `cloud.resource`, `cloud.dns_record`, and `cloud.warning` facts defined in `eshu-sdk/factschema/cloud/v1`. See [config.example.json](config.example.json) for a live SDK request configuration, [docs/deployment.md](docs/deployment.md) for Cloudflare API token permissions and Helm wiring, [docs/reference/telemetry.md](docs/reference/telemetry.md) for OpenTelemetry metrics, spans, W3C trace propagation, and canonical `stderr` JSON logs, the [Eshu collector authoring guide](https://github.com/eshu-hq/eshu/blob/main/docs/public/guides/collector-authoring.md), and the [Eshu SDK wiring guide](https://github.com/eshu-hq/eshu-sdk/blob/main/docs/guides/wire-up-a-collector.md).
 
 ## How collection flows
 
@@ -10,7 +10,7 @@ The collector runs out of process as an Eshu collector extension (`componentType
 flowchart LR
   CF["Cloudflare REST API v4 or Fixture JSON"] --> Source["cloudflare.Client / FixtureProvider"]
   Source --> Redact["redact (HMAC-SHA256 + URL/DNS sanitization)"]
-  Redact --> Gen["cloudflare.Generation (8 typed cloudflare_* kinds)"]
+  Redact --> Gen["cloudflare.Generation (8 cloudflare_* + 3 canonical cloud.* kinds)"]
   Gen --> Stdio["collector --sdk-stdio (v1alpha3 paged / v1alpha1)"]
   Stdio --> Host["Eshu extensionhost"]
 ```
@@ -25,7 +25,7 @@ flowchart LR
 
 ## Emitted fact kinds
 
-All 8 kinds are declared in [manifest.yaml](manifest.yaml) with schema version `1.0.0`, `sourceConfidence: [reported]`, and telemetry prefix `eshu_dp_cloudflare_`.
+All 11 kinds (8 `cloudflare_*` kinds + 3 additive canonical `cloud.*` kinds) are declared in [manifest.yaml](manifest.yaml) with schema version `1.0.0`, `sourceConfidence: [reported]`, and telemetry prefix `eshu_dp_cloudflare_`.
 
 | Kind | Scope | Summary |
 |---|---|---|
@@ -37,6 +37,9 @@ All 8 kinds are declared in [manifest.yaml](manifest.yaml) with schema version `
 | `cloudflare_access_app` | Account | Zero Trust Access applications, domains, session duration, policy/IdP counts, and service-auth posture. |
 | `cloudflare_logpush_job` | Account / Zone | Logpush dataset metadata, schedule, status timestamps, and sanitized destination scheme/host/bucket/prefix. |
 | `cloudflare_collection_warning` | Account / Zone | Structured partial-degradation warnings when a scoped endpoint returns HTTP `403`/`404` or pagination caps trigger. |
+| `cloud.resource` | Account / Zone | Additive canonical provider-neutral cloud resource mirror (`provider: "cloudflare"`) for zones, WAF rulesets, Zero Trust tunnels, Access apps, and Logpush jobs. |
+| `cloud.dns_record` | Zone | Additive canonical provider-neutral DNS record mirror (`provider: "cloudflare"`) preserving the same redaction and fingerprinting guarantees as `cloudflare_dns_record`. |
+| `cloud.warning` | Account / Zone | Additive canonical provider-neutral collection warning mirror (`provider: "cloudflare"`) paired with `cloudflare_collection_warning`. |
 
 ## Run locally
 

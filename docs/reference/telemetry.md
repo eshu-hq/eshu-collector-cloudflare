@@ -41,9 +41,9 @@ All five metrics use strictly bounded enum attributes and pass `collector.Teleme
 | Metric | Type | Unit | Labels | Description |
 |---|---|---|---|---|
 | `eshu_dp_cloudflare_claims_total` | `Int64Counter` | — | `outcome`, `failure_class` | Claims processed by outcome (`complete`, `partial`, `unchanged`, `retryable`, `terminal`) and bounded failure class (empty on non-failure). |
-| `eshu_dp_cloudflare_facts_emitted_total` | `Int64Counter` | — | `fact_kind` | Facts emitted per `cloudflare_*` fact kind. |
+| `eshu_dp_cloudflare_facts_emitted_total` | `Int64Counter` | — | `fact_kind` | Facts emitted per `cloudflare_*` and canonical `cloud.*` fact kind. |
 | `eshu_dp_cloudflare_warnings_total` | `Int64Counter` | — | `warning_kind`, `outcome` | Partial collection warnings (`permission_denied`, `unsupported`, `truncated`) and outcome (`permission_hidden`, `unsupported`, `truncated`). |
-| `eshu_dp_cloudflare_redactions_total` | `Int64Counter` | — | — | Sensitive fields fingerprinted or redacted before fact emission. |
+| `eshu_dp_cloudflare_redactions_total` | `Int64Counter` | — | — | Per-fact redaction markers recorded across legacy `cloudflare_*` and canonical `cloud.*` envelopes (each dual-emitted redacted observation increments once per emitted envelope). |
 | `eshu_dp_cloudflare_claim_duration_seconds` | `Float64Histogram` | `s` | `outcome` | End-to-end claim collection duration in seconds with explicit seconds bucket boundaries (`0.01` through `300`). |
 
 ### Multi-page `collector-sdk/v1alpha3` accounting
