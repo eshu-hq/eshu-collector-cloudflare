@@ -74,6 +74,7 @@ func TestGenerationCanonicalDualEmissionDecodesAllCloudKinds(t *testing.T) {
 
 	legacyCount := make(map[string]int)
 	canonicalResourceTypes := make(map[string]int)
+	canonicalNormalizedIDs := make(map[string]string)
 	canonicalDNSCount := 0
 	canonicalWarningCount := 0
 	seenStableKeys := make(map[string]struct{}, len(envs))
@@ -106,6 +107,8 @@ func TestGenerationCanonicalDualEmissionDecodesAllCloudKinds(t *testing.T) {
 			}
 			if got.NormalizedResourceID == nil || !strings.HasPrefix(*got.NormalizedResourceID, "cloudflare:") {
 				t.Errorf("cloud.resource normalized_resource_id = %v, want cloudflare: prefix", got.NormalizedResourceID)
+			} else {
+				canonicalNormalizedIDs[env.StableFactKey] = *got.NormalizedResourceID
 			}
 			if got.CollectorInstanceID == nil || *got.CollectorInstanceID != "cf-primary" {
 				t.Errorf("cloud.resource collector_instance_id = %v, want cf-primary", got.CollectorInstanceID)
@@ -187,5 +190,85 @@ func TestGenerationCanonicalDualEmissionDecodesAllCloudKinds(t *testing.T) {
 	}
 	if legacyCount[factschema.FactKindCloudflareEdgeRule] != 3 {
 		t.Errorf("legacy cloudflare_edge_rule count = %d, want 3", legacyCount[factschema.FactKindCloudflareEdgeRule])
+	}
+
+	// Pin exact zone-scoped and account-scoped normalized_resource_id values.
+	wantNormalized := map[string]string{
+		"cloud:resource:cloudflare:acct-example-001:cloudflare_waf_ruleset:account:rs-disabled-001":             "cloudflare:acct-example-001:global:cloudflare_waf_ruleset:account:rs-disabled-001",
+		"cloud:resource:cloudflare:acct-example-001:cloudflare_logpush_job:account:lp-disabled-001":             "cloudflare:acct-example-001:global:cloudflare_logpush_job:account:lp-disabled-001",
+		"cloud:resource:cloudflare:acct-example-001:cloudflare_waf_ruleset:zone-example-001:rs-waf-custom-002":  "cloudflare:acct-example-001:global:cloudflare_waf_ruleset:zone-example-001:rs-waf-custom-002",
+		"cloud:resource:cloudflare:acct-example-001:cloudflare_waf_ruleset:zone-example-001:rs-waf-managed-001": "cloudflare:acct-example-001:global:cloudflare_waf_ruleset:zone-example-001:rs-waf-managed-001",
+		"cloud:resource:cloudflare:acct-example-001:cloudflare_logpush_job:zone-example-001:8001":               "cloudflare:acct-example-001:global:cloudflare_logpush_job:zone-example-001:8001",
+	}
+	for stableKey, wantID := range wantNormalized {
+		if gotID := canonicalNormalizedIDs[stableKey]; gotID != wantID {
+			t.Errorf("normalized_resource_id[%q] = %q, want %q", stableKey, gotID, wantID)
+		}
+	}
+}
+
+func TestScopedNormalizedResourceIDsAvoidSameIDCollisions(t *testing.T) {
+	t.Parallel()
+
+	zoneA := "zone-alpha"
+	zoneB := "zone-beta"
+	observed := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	gen, err := NewGeneration(testBoundary(observed))
+	if err != nil {
+		t.Fatalf("NewGeneration() error = %v", err)
+	}
+	err = gen.AddAccountSnapshot(AccountSnapshot{
+		AccountID: "acct-collision",
+		WAFRulesets: []WAFRulesetObservation{
+			{AccountID: "acct-collision", RulesetID: "shared-id", Name: "Account WAF", Kind: "root", Phase: "http_request_firewall_custom"},
+			{AccountID: "acct-collision", ZoneID: &zoneA, RulesetID: "shared-id", Name: "Zone A WAF", Kind: "zone", Phase: "http_request_firewall_custom"},
+			{AccountID: "acct-collision", ZoneID: &zoneB, RulesetID: "shared-id", Name: "Zone B WAF", Kind: "zone", Phase: "http_request_firewall_custom"},
+		},
+		LogpushJobs: []LogpushJobObservation{
+			{AccountID: "acct-collision", JobID: "shared-job", Dataset: "audit_logs", Enabled: true, DestinationScheme: "r2"},
+			{AccountID: "acct-collision", ZoneID: &zoneA, JobID: "shared-job", Dataset: "http_requests", Enabled: true, DestinationScheme: "s3"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("AddAccountSnapshot() error = %v", err)
+	}
+	envs, err := gen.Build()
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+
+	gotIDs := make(map[string]string)
+	for _, env := range envs {
+		if env.FactKind != factschema.FactKindCloudResource {
+			continue
+		}
+		got, err := factschema.DecodeCloudResource(factschema.Envelope{
+			FactKind:      env.FactKind,
+			SchemaVersion: env.SchemaVersion,
+			Payload:       env.Payload,
+		})
+		if err != nil {
+			t.Fatalf("DecodeCloudResource(%s) error = %v", env.StableFactKey, err)
+		}
+		if got.NormalizedResourceID == nil {
+			t.Fatalf("cloud.resource %s missing normalized_resource_id", env.StableFactKey)
+		}
+		if prevKey, dup := gotIDs[*got.NormalizedResourceID]; dup {
+			t.Fatalf("collision on normalized_resource_id %q between %q and %q", *got.NormalizedResourceID, prevKey, env.StableFactKey)
+		}
+		gotIDs[*got.NormalizedResourceID] = env.StableFactKey
+	}
+
+	wantIDs := []string{
+		"cloudflare:acct-collision:global:cloudflare_waf_ruleset:account:shared-id",
+		"cloudflare:acct-collision:global:cloudflare_waf_ruleset:zone-alpha:shared-id",
+		"cloudflare:acct-collision:global:cloudflare_waf_ruleset:zone-beta:shared-id",
+		"cloudflare:acct-collision:global:cloudflare_logpush_job:account:shared-job",
+		"cloudflare:acct-collision:global:cloudflare_logpush_job:zone-alpha:shared-job",
+	}
+	for _, want := range wantIDs {
+		if _, ok := gotIDs[want]; !ok {
+			t.Errorf("missing expected scoped normalized_resource_id %q (got keys: %v)", want, gotIDs)
+		}
 	}
 }

@@ -332,6 +332,12 @@ func TestStdioLiveHonorsMaxRecordsPerClaim(t *testing.T) {
 	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 0}); got != 0 {
 		t.Fatalf("clientMaxRecordsForLimits(0) = %d, want 0", got)
 	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 100}); got != 51 {
+		t.Fatalf("clientMaxRecordsForLimits(100) = %d, want 51", got)
+	}
+	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: 5000}); got != 2501 {
+		t.Fatalf("clientMaxRecordsForLimits(5000) = %d, want 2501", got)
+	}
 	if got := clientMaxRecordsForLimits(collector.ResourceUse{MaxRecordsPerClaim: math.MaxInt}); got != math.MaxInt {
 		t.Fatalf("clientMaxRecordsForLimits(MaxInt) = %d, want MaxInt", got)
 	}
